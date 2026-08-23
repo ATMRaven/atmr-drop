@@ -2473,12 +2473,22 @@
     const modalBytesText = document.getElementById('modal-download-bytes-text');
     const modalSpeedText = document.getElementById('modal-download-speed-text');
 
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.33';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.35';
     const footerVersionVal = document.getElementById('footer-version-val');
     if (footerVersionVal) footerVersionVal.textContent = CURRENT_VERSION;
+    const infoCurrentVer = document.getElementById('info-current-ver');
+    if (infoCurrentVer) infoCurrentVer.textContent = CURRENT_VERSION;
+
+    const btnManualCheckUpdate = document.getElementById('btn-manual-check-update');
+    if (btnManualCheckUpdate) {
+      btnManualCheckUpdate.addEventListener('click', () => checkVersion(true));
+    }
 
     if (btnCheckUpdate) {
-      btnCheckUpdate.addEventListener('click', () => checkVersion(true));
+      btnCheckUpdate.addEventListener('click', (e) => {
+        e.preventDefault();
+        checkVersion(true);
+      });
     }
     if (btnUpdateLater) {
       btnUpdateLater.addEventListener('click', () => {
@@ -2487,16 +2497,29 @@
     }
 
     async function checkVersion(manual = false) {
+      if (manual) {
+        showToast('Checking for updates... 🔄');
+      }
       try {
         const res = await fetch(getApiUrl('/api/version'));
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (manual) showToast('Could not reach update server');
+          return;
+        }
         const info = await res.json();
         if (isVersionGreater(info.version, CURRENT_VERSION)) {
+          const infoModal = document.getElementById('info-modal');
+          if (infoModal) {
+            infoModal.classList.remove('show');
+            infoModal.setAttribute('aria-hidden', 'true');
+          }
           showUpdateModal(info);
         } else if (manual) {
           showToast(`You are on the latest version (v${CURRENT_VERSION}) ✨`);
         }
-      } catch (e) {}
+      } catch (e) {
+        if (manual) showToast('Update check failed');
+      }
     }
 
     function showUpdateModal(info) {
@@ -2563,14 +2586,6 @@
 
     if (btnOpenInfo) {
       btnOpenInfo.addEventListener('click', () => openInfoModal('about'));
-    }
-
-    // Clicking footer version pill opens What's New changelog
-    if (btnCheckUpdate) {
-      btnCheckUpdate.addEventListener('click', (e) => {
-        e.preventDefault();
-        openInfoModal('changelog');
-      });
     }
 
     if (btnCloseInfo) btnCloseInfo.addEventListener('click', closeInfoModal);
