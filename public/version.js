@@ -3,10 +3,20 @@ window.APP_VERSION = '1.0.34';
 
 window.APP_CHANGELOG = [
   {
-    version: '1.0.34',
-    date: 'Aug 22, 2026',
+    version: '1.0.35',
+    date: 'Aug 23, 2026',
     isLatest: true,
     badge: 'LATEST',
+    highlights: [
+      'Reintegrated instant vector SVG QR Code generation on drop creation for fast cross-device pairing',
+      'Dual-mode QR scanning: phone cameras open direct link directly, in-app scanner auto-extracts PIN & E2EE key',
+      'Universal PIN paste handler with automatic URL stripping, hash PIN decoding, and auto-fetching',
+      'Remapped & elevated upload quick-actions bar: prominent Upload Folder & Take Photo buttons'
+    ]
+  },
+  {
+    version: '1.0.34',
+    date: 'Aug 22, 2026',
     highlights: [
       'Remapped & elevated upload quick-actions bar: prominent Upload Folder & Take Photo buttons',
       'Sender-Only Deletion security: drop receivers can no longer delete drops; only creators retain burn access',

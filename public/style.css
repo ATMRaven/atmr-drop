@@ -1459,30 +1459,42 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 4px 0;
+  padding: 6px 0;
 }
 
 .clean-qr-box {
   background: #ffffff;
-  padding: 6px;
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  padding: 8px;
+  border-radius: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-.clean-qr-box img {
+.clean-qr-box:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+.clean-qr-box img,
+.clean-qr-box svg {
   display: block;
   border-radius: 4px;
-  max-width: 110px;
-  max-height: 110px;
+  width: 140px;
+  height: 140px;
+  max-width: 140px;
+  max-height: 140px;
 }
 
 .qr-hint {
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   color: var(--text-tertiary);
-  margin-top: 6px;
+  margin-top: 8px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
 }
 
 .copy-url-group {

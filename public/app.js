@@ -487,12 +487,17 @@
         const rawPaste = (e.clipboardData || window.clipboardData).getData('text').trim();
         
         // Extract 4-char PIN even if a full URL like https://drop.atmr.workers.dev/A4G4#key=... was pasted
-        let clean = rawPaste.toUpperCase();
-        const urlMatch = clean.match(/\/([A-Z0-9]{4})(?:#|$|\?)/);
+        let clean = '';
+        const urlMatch = rawPaste.match(/\/([A-Za-z0-9]{4})(?:\/|#|\?|$)/);
         if (urlMatch) {
-          clean = urlMatch[1];
+          clean = urlMatch[1].toUpperCase();
         } else {
-          clean = clean.replace(/[^A-Z0-9]/g, '').slice(0, 4);
+          const hashMatch = rawPaste.match(/#([A-Za-z0-9]{4})(?:$|[^A-Za-z0-9])/);
+          if (hashMatch && !hashMatch[1].toLowerCase().startsWith('key')) {
+            clean = hashMatch[1].toUpperCase();
+          } else {
+            clean = rawPaste.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+          }
         }
 
         // Check if paste contained E2EE key in hash
@@ -633,17 +638,35 @@
     playChime('copy');
     closeQrScanner();
 
-    // Parse PIN and E2EE key
+    const raw = String(qrText).trim();
     let pin = '';
-    const urlMatch = qrText.match(/\/([A-Z0-9]{4})(?:#|$|\?)/i);
+
+    // 1. Match URL path (e.g. https://drop.atmr.workers.dev/ABCD, /ABCD)
+    const urlMatch = raw.match(/\/([A-Za-z0-9]{4})(?:\/|#|\?|$)/);
     if (urlMatch) {
       pin = urlMatch[1].toUpperCase();
     } else {
-      const clean = qrText.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-      if (clean.length === 4) pin = clean;
+      // 2. Match hash prefix (e.g. #ABCD)
+      const hashMatch = raw.match(/#([A-Za-z0-9]{4})(?:$|[^A-Za-z0-9])/);
+      if (hashMatch && !hashMatch[1].toLowerCase().startsWith('key')) {
+        pin = hashMatch[1].toUpperCase();
+      } else {
+        // 3. Match pure 4-char string
+        const clean = raw.replace(/[^A-Za-z0-9]/g, '');
+        if (clean.length === 4) {
+          pin = clean.toUpperCase();
+        } else {
+          // 4. Match prefix like "PIN: ABCD" or "Drop: ABCD"
+          const prefixMatch = raw.match(/(?:pin|drop|code)[:\s#]*([A-Za-z0-9]{4})/i);
+          if (prefixMatch) {
+            pin = prefixMatch[1].toUpperCase();
+          }
+        }
+      }
     }
 
-    const keyMatch = qrText.match(/#key=([A-Za-z0-9_-]+)/);
+    // Extract cryptographic E2EE key from URL fragment if present
+    const keyMatch = raw.match(/#key=([A-Za-z0-9_-]+)/);
     if (keyMatch) {
       currentE2EEKeyB64 = keyMatch[1];
     }
@@ -1336,17 +1359,38 @@
       shareE2eeBadge.classList.add('hidden');
     }
 
-    // Generate QR Code
-    if (shareQrcodeCanvas && typeof window.QRCode === 'function') {
+    // Generate Vector SVG QR Code
+    if (shareQrcodeCanvas) {
       shareQrcodeCanvas.innerHTML = '';
-      new window.QRCode(shareQrcodeCanvas, {
-        text: data.directUrl,
-        width: 170,
-        height: 170,
-        colorDark: '#ffffff',
-        colorLight: '#0b0e14',
-        correctLevel: window.QRCode.CorrectLevel.M
-      });
+      try {
+        if (typeof window.qrcode === 'function') {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(data.directUrl);
+          qr.make();
+          shareQrcodeCanvas.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+        } else if (typeof window.QRCode === 'function') {
+          new window.QRCode(shareQrcodeCanvas, {
+            text: data.directUrl,
+            width: 140,
+            height: 140,
+            colorDark: '#000000',
+            colorLight: '#ffffff',
+            correctLevel: (window.QRCode.CorrectLevel && window.QRCode.CorrectLevel.M) || 0
+          });
+        }
+      } catch (err) {
+        console.error('Failed to generate vector SVG QR code:', err);
+        try {
+          if (typeof window.qrcode === 'function') {
+            const qr = window.qrcode(0, 'M');
+            qr.addData(data.directUrl);
+            qr.make();
+            shareQrcodeCanvas.innerHTML = qr.createImgTag(4, 8);
+          }
+        } catch (imgErr) {
+          console.error('Failed to generate fallback IMG QR code:', imgErr);
+        }
+      }
     }
 
     // Start Countdown
@@ -1964,10 +2008,18 @@
 
   function checkDirectUrlOrActiveDrop() {
     let path = window.location.pathname.replace(/^\//, '').toUpperCase();
-    if (!path || path.length !== 4) {
-      const hashMatch = window.location.hash.match(/^#([A-Za-z0-9]{4})/);
-      if (hashMatch) path = hashMatch[1].toUpperCase();
+    if (!path || path.length !== 4 || !/^[A-Z0-9]{4}$/.test(path)) {
+      const hashMatch = window.location.hash.match(/^#([A-Za-z0-9]{4})(?:$|[^A-Za-z0-9])/);
+      if (hashMatch && !hashMatch[1].toLowerCase().startsWith('key')) {
+        path = hashMatch[1].toUpperCase();
+      }
     }
+
+    const keyMatch = window.location.hash.match(/#key=([A-Za-z0-9_-]+)/);
+    if (keyMatch) {
+      currentE2EEKeyB64 = keyMatch[1];
+    }
+
     if (path.length === 4 && /^[A-Z0-9]{4}$/.test(path)) {
       switchTab('receive');
       path.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
