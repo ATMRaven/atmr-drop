@@ -180,10 +180,34 @@ async function runTests() {
     const svgPathCount = await page.$eval('#share-qrcode-canvas svg path', el => el ? 1 : 0);
     console.log(`✓ QR Code SVG successfully generated! (ViewBox/Dimensions: ${svgViewBox}, Paths: ${svgPathCount})`);
 
-    // Capture visual screenshot of the Share view with QR code
+    // Verify creator drop payload overview card
+    const payloadCardVisible = await page.$eval('#share-drop-info', el => !el.classList.contains('hidden'));
+    const snippetText = await page.$eval('#share-text-snippet', el => el.textContent.trim());
+    const badgeText = await page.$eval('#share-badge-text', el => el.textContent.trim());
+    console.log(`✓ Creator Payload Overview Card: visible=${payloadCardVisible}, badge="${badgeText}", snippet="${snippetText}"`);
+
+    if (!payloadCardVisible || !snippetText.includes('Secret handover pass: 9842')) {
+      throw new Error('❌ Creator drop content preview was NOT rendered on the Share screen!');
+    }
+
+    // Capture visual screenshot of the Share view with QR code and payload preview
     const screenshotPath1 = path.join(__dirname, 'screenshot_qr_code_share_screen.png');
     await page.screenshot({ path: screenshotPath1 });
     console.log(`✓ Visual screenshot saved to: ${screenshotPath1}`);
+
+    // Test View in Vault button from sender screen
+    await page.click('#btn-view-vault-sender');
+    await page.waitForSelector('#view-vault:not(.hidden)', { timeout: 5000 });
+    const vaultTextSender = await page.$eval('#received-text-content', el => el.textContent.trim());
+    console.log(`✓ Creator successfully switched to Vault view: "${vaultTextSender}"`);
+
+    const screenshotPathCreatorVault = path.join(__dirname, 'screenshot_creator_vault_view.png');
+    await page.screenshot({ path: screenshotPathCreatorVault });
+    console.log(`✓ Creator vault screenshot saved to: ${screenshotPathCreatorVault}`);
+
+    // Switch back to share view for remaining tests
+    await page.click('#tab-send');
+    await page.waitForSelector('#view-share:not(.hidden)');
 
     // ----------------------------------------------------
     // TEST 2: In-App QR Scanner Parsing & Auto-Fill

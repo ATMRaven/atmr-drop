@@ -1526,10 +1526,32 @@ html, body {
 }
 
 .share-actions-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
   padding-top: 8px;
+}
+
+.share-actions-row #btn-view-vault-sender {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 42px;
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #38bdf8;
+  font-weight: 600;
+  border-radius: var(--radius-btn);
+  transition: all var(--transition-smooth);
+}
+
+.share-actions-row #btn-view-vault-sender:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.25);
 }
 
 /* --------------------------------------------------------------------------

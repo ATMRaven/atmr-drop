@@ -335,6 +335,7 @@
   const shareTimeLeft = document.getElementById('share-time-left');
   const shareStatusDot = document.getElementById('share-status-dot');
   const shareStatusText = document.getElementById('share-status-text');
+  const shareDropInfo = document.getElementById('share-drop-info');
   const sharePayloadBadge = document.getElementById('share-payload-badge');
   const shareBadgeIcon = document.getElementById('share-badge-icon');
   const shareBadgeText = document.getElementById('share-badge-text');
@@ -355,6 +356,7 @@
   const btnCopyUrl = document.getElementById('btn-copy-url');
   const btnCopyPin = document.getElementById('btn-copy-pin');
   const shareBurnBadge = document.getElementById('share-burn-badge');
+  const btnViewVaultSender = document.getElementById('btn-view-vault-sender');
   const btnCancelDrop = document.getElementById('btn-cancel-drop');
   const btnNewSend = document.getElementById('btn-new-send');
 
@@ -1041,6 +1043,8 @@
         }
 
         playChime('success');
+        data.rawText = text;
+        data.files = manifestFiles.length > 0 ? manifestFiles : (data.files || []);
         activeDropData = data;
         isExplicitNewSend = false;
 
@@ -1359,6 +1363,122 @@
       shareE2eeBadge.classList.add('hidden');
     }
 
+    // --- CREATOR DROP PAYLOAD OVERVIEW ---
+    const displayText = data.rawText || data.text || '';
+    const files = data.files || [];
+    const hasText = Boolean(displayText && displayText.trim());
+    const hasFiles = Boolean(files && files.length > 0);
+
+    if (shareDropInfo) {
+      if (!hasText && !hasFiles) {
+        shareDropInfo.classList.add('hidden');
+      } else {
+        shareDropInfo.classList.remove('hidden');
+
+        // 1. Text & Web Link Preview
+        if (hasText) {
+          const urls = extractUrls(displayText);
+          if (urls.length > 0) {
+            shareLinkBox.classList.remove('hidden');
+            try {
+              const parsed = new URL(urls[0]);
+              shareLinkDomain.textContent = parsed.hostname;
+            } catch (e) {
+              shareLinkDomain.textContent = urls[0].slice(0, 30);
+            }
+            shareLinkUrl.textContent = urls[0];
+            shareLinkOpenBtn.href = urls[0];
+
+            sharePayloadBadge.className = 'payload-badge';
+            shareBadgeIcon.textContent = '🔗';
+            shareBadgeText.textContent = 'Web Link';
+            sharePayloadStat.textContent = urls.length > 1 ? `${urls.length} URLs` : '1 URL';
+          } else {
+            shareLinkBox.classList.add('hidden');
+          }
+
+          const isPureUrl = urls.length === 1 && displayText.trim() === urls[0];
+          if (!isPureUrl) {
+            shareTextBox.classList.remove('hidden');
+            shareTextSnippet.textContent = displayText;
+
+            if (urls.length === 0) {
+              const isCode = /[{};<>()=\[\]]|\b(function|const|let|var|import|class|return|def|SELECT|FROM)\b/.test(displayText);
+              if (isCode) {
+                sharePayloadBadge.className = 'payload-badge code';
+                shareBadgeIcon.textContent = '💻';
+                shareBadgeText.textContent = 'Code Snippet';
+              } else {
+                sharePayloadBadge.className = 'payload-badge note';
+                shareBadgeIcon.textContent = '📝';
+                shareBadgeText.textContent = 'Text Note';
+              }
+              sharePayloadStat.textContent = `${displayText.length} chars`;
+            }
+          } else {
+            shareTextBox.classList.add('hidden');
+          }
+        } else {
+          shareLinkBox.classList.add('hidden');
+          shareTextBox.classList.add('hidden');
+        }
+
+        // 2. Attached Files Breakdown
+        if (hasFiles) {
+          shareFilesBox.classList.remove('hidden');
+          const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+
+          if (!hasText) {
+            sharePayloadBadge.className = 'payload-badge files';
+            shareBadgeIcon.textContent = '📦';
+            shareBadgeText.textContent = `${files.length} File${files.length > 1 ? 's' : ''}`;
+            sharePayloadStat.textContent = formatBytes(totalBytes);
+          } else {
+            sharePayloadStat.textContent = `${files.length} file${files.length > 1 ? 's' : ''} · ${formatBytes(totalBytes)}`;
+          }
+
+          shareFilesChips.innerHTML = files.map((file, idx) => {
+            const fileName = file.name || 'file';
+            const ext = fileName.includes('.') ? fileName.split('.').pop().toLowerCase() : '';
+            const mimeType = file.type || '';
+            let icon = '📦';
+            if (mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) icon = '🖼️';
+            else if (mimeType === 'application/pdf' || ext === 'pdf') icon = '📕';
+            else if (mimeType.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a'].includes(ext)) icon = '🎵';
+            else if (mimeType.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)) icon = '🎬';
+            else if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) icon = '🗜️';
+            else if (['txt', 'md', 'doc', 'docx'].includes(ext)) icon = '📄';
+            else if (['js', 'ts', 'json', 'html', 'css', 'py', 'java', 'c', 'cpp', 'rs', 'go'].includes(ext)) icon = '💻';
+
+            const isDir = Boolean(file.path && file.path.includes('/'));
+            return `
+              <div class="share-file-chip clickable-chip" data-file-idx="${idx}" style="cursor:pointer;" title="Click to inspect: ${escapeHtml(fileName)}">
+                <span class="chip-icon">${isDir ? '📁' : icon}</span>
+                <span class="chip-name">${escapeHtml(fileName)}</span>
+                <span class="chip-size">${formatBytes(file.size || 0)}</span>
+                <span class="chip-inspect-hint" style="font-size:0.75rem;opacity:0.75;margin-left:2px;">👁️</span>
+              </div>
+            `;
+          }).join('');
+
+          shareFilesChips.querySelectorAll('.share-file-chip').forEach(chip => {
+            chip.onclick = () => {
+              const idx = parseInt(chip.getAttribute('data-file-idx'), 10);
+              const file = files[idx];
+              if (file) {
+                const localStaged = stagedFiles.find(sf => sf.name === file.name && sf.size === file.size);
+                const fileToInspect = localStaged ? (localStaged.fileHandle || localStaged) : file;
+                openFileInspector(fileToInspect, data.code, data.isEncrypted ? currentE2EEKey : null);
+              }
+            };
+          });
+        } else {
+          shareFilesBox.classList.add('hidden');
+          shareFilesChips.innerHTML = '';
+        }
+      }
+    }
+
     // Generate Vector SVG QR Code
     if (shareQrcodeCanvas) {
       shareQrcodeCanvas.innerHTML = '';
@@ -1411,6 +1531,21 @@
       playChime('copy');
       showToast('Direct link copied! 🔗');
     };
+
+    if (btnViewVaultSender) {
+      btnViewVaultSender.onclick = () => {
+        renderVaultScreen({
+          code: data.code,
+          text: data.rawText || data.text,
+          files: data.files || [],
+          burnAfterRead: data.burnAfterRead,
+          isEncrypted: data.isEncrypted,
+          expiresAt: data.expiresAt,
+          ttlSeconds: data.ttlSeconds
+        }, currentE2EEKey);
+        showView('vault');
+      };
+    }
 
     btnCancelDrop.onclick = async () => {
       if (confirm(`Revoke and immediately delete drop #${data.code}?`)) {
