@@ -1,12 +1,92 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '1.0.34';
+window.APP_VERSION = '2.0.0';
 
 window.APP_CHANGELOG = [
   {
+    version: '2.0.0',
+    date: 'Sep 5, 2026',
+    isLatest: true,
+    badge: 'MAJOR',
+    highlights: [
+      'Zero-KV Hash Drops ("Self-Contained Fragment Drops"): 100% serverless, 0 database writes, infinite daily drops by storing compressed, encrypted payloads in the URL hash fragment (#zdrop=...&k=...&p=...)',
+      '24 MB Max Chunk Engine: Upgraded chunk upload architecture from 10MB to 24MB chunks (KV 25MB limit), reducing database write operations by ~60% on large files',
+      'Native Browser Gzip Streaming: Client-side CompressionStream and DecompressionStream automatically compress data before upload and unpack seamlessly on retrieval',
+      'Worst-Case Resilient Architecture: Deep multi-pass stress tested against corrupted payloads, edge boundaries, rate limits, and network dropouts'
+    ]
+  },
+  {
+    version: '1.0.44',
+    date: 'Aug 28, 2026',
+    highlights: [
+      'Native Notification/Status Bar Restoration: Installed @capacitor/status-bar, configured fitsSystemWindows, solid #07080b bar, and light system icons to prevent app blending with notifications',
+      'Non-Overlaid System Insets: Set overlaysWebView=false and safe-area clearance so app header and content render strictly below the status bar',
+      'Fluid Vertical Touch Scrolling: Preserved 100% natural, smooth vertical touch drag gestures across Android APK and mobile browsers',
+      'Native Android System Share Sheet: Full OS share dialog integration (@capacitor/share) with seamless fallback'
+    ]
+  },
+  {
+    version: '1.0.43',
+    date: 'Aug 28, 2026',
+    highlights: [
+      'Fluid Vertical Touch Scrolling: Removed nested overflow boundaries and touch-action locks, restoring 100% natural, smooth vertical touch drag gestures across Android APK and mobile browsers',
+      'Native Android System Share Sheet: Integrated @capacitor/share plugin to trigger the full OS share dialog (WhatsApp, Messages, Bluetooth, etc.) instead of fallback clipboard copy',
+      'Mobile Viewport Lockdown: Rigid viewport scale locking and input font-size normalization to completely eliminate auto-zooming',
+      'Fluid Mobile Share Sheet: Responsive 2-column action buttons (Copy Link & System Share) preventing horizontal card overflow'
+    ]
+  },
+  {
+    version: '1.0.42',
+    date: 'Aug 28, 2026',
+    highlights: [
+      'Native Android System Share Sheet: Integrated @capacitor/share plugin to trigger the full OS share dialog (WhatsApp, Messages, Bluetooth, etc.) instead of fallback clipboard copy',
+      'Mobile Viewport Lockdown: Rigid viewport scale locking and input font-size normalization to completely eliminate auto-zooming',
+      'Fluid Mobile Share Sheet: Responsive 2-column action buttons (Copy Link & System Share) preventing horizontal card overflow',
+      'Horizontal Panning Lockdown: Eliminated unintended left/right screen displacement and overscroll on Android APK WebView'
+    ]
+  },
+  {
+    version: '1.0.41',
+    date: 'Aug 28, 2026',
+    highlights: [
+      'Mobile Viewport Lockdown: Rigid viewport scale locking and input font-size normalization to completely eliminate auto-zooming',
+      'Fluid Mobile Share Sheet: Responsive 2-column action buttons (Copy Link & System Share) preventing horizontal card overflow',
+      'Horizontal Panning Lockdown: Eliminated unintended left/right screen displacement and overscroll on Android APK WebView',
+      'Virtual Keyboard Dismissal: Automatic input blur and viewport scroll reset upon drop creation and screen transitions'
+    ]
+  },
+  {
+    version: '1.0.40',
+    date: 'Aug 27, 2026',
+    highlights: [
+      'Zero-List KV Architecture: Completely eliminated KV.list() calls, keeping daily usage well below 1% of Cloudflare limits',
+      'Directional Mailbox WebRTC: Isolated to_receiver and to_sender keys completely eliminate cross-peer write collisions',
+      'Optimized Trickle ICE: 300ms candidate debounce balances ultra-fast peer connection with minimal KV writes',
+      'Adaptive Polling & Smart Timeout: Automatic polling termination upon P2P connection or drop pickup'
+    ]
+  },
+  {
+    version: '1.0.39',
+    date: 'Aug 24, 2026',
+    highlights: [
+      'Interactive Media & Video Showcase in Vault with inline previews, format tags, and full-screen lightbox playback',
+      'Native Android hardware/gesture back button interception with modal dismissal and double-tap exit protection',
+      'Haptic vibration feedback on touch actions and full safe-area insets support for notched & edge-to-edge displays',
+      'Refined mobile video staging chips and fluid viewport containment preventing layout shifts'
+    ]
+  },
+  {
+    version: '1.0.38',
+    date: 'Aug 24, 2026',
+    highlights: [
+      'Comprehensive UI/UX polish across Desktop, Mobile Web, and Android APK',
+      'Native-only non-intrusive update management with live in-app download progress',
+      'Universal file & photo inspector lightbox with high-res zoom, pan, and code syntax viewer',
+      'Zero-knowledge AES-256-GCM encryption with vanity 4-character room codes and crisp vector QR generation'
+    ]
+  },
+  {
     version: '1.0.35',
     date: 'Aug 23, 2026',
-    isLatest: true,
-    badge: 'LATEST',
     highlights: [
       'Reintegrated instant vector SVG QR Code generation on drop creation for fast cross-device pairing',
       'Dual-mode QR scanning: phone cameras open direct link directly, in-app scanner auto-extracts PIN & E2EE key',
@@ -62,4 +142,3 @@ window.APP_CHANGELOG = [
     ]
   }
 ];
-

@@ -1,0 +1,97 @@
+{
+  "baseline": {
+    "read": 17,
+    "write": 4,
+    "delete": 0,
+    "list": 6,
+    "raw": [
+      {
+        "dimensions": {
+          "actionType": "write",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 4
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "list",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 6
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "read",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 17
+        }
+      }
+    ]
+  },
+  "postTest": {
+    "read": 149,
+    "write": 82,
+    "delete": 0,
+    "list": 6,
+    "raw": [
+      {
+        "dimensions": {
+          "actionType": "write",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 82
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "list",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 6
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "read",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 149
+        }
+      }
+    ]
+  },
+  "delta": {
+    "read": 132,
+    "write": 78,
+    "delete": 0,
+    "list": 0
+  },
+  "totalRuns": 22,
+  "successfulRuns": 22,
+  "avgPerDrop": {
+    "read": 6,
+    "write": 3.5454545454545454,
+    "delete": 0,
+    "list": 0
+  },
+  "maxCapacity": {
+    "read": 16666,
+    "write": 282,
+    "delete": null,
+    "list": null
+  },
+  "bindingConstraint": "write",
+  "safeDailyDropCapacity": 282,
+  "anyListOperationsTriggered": false,
+  "listOperationCount": 0,
+  "anomaliesOrBugs": []
+}

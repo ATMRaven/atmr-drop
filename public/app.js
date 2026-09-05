@@ -51,7 +51,9 @@
 
   function base64ToBlob(base64, mimeType = 'application/octet-stream') {
     try {
-      const clean = base64.includes(',') ? base64.split(',')[1] : base64;
+      let clean = (base64 || '').includes(',') ? base64.split(',')[1] : base64;
+      clean = clean.replace(/-/g, '+').replace(/_/g, '/');
+      while (clean.length % 4) clean += '=';
       const binaryStr = atob(clean);
       const len = binaryStr.length;
       const u8arr = new Uint8Array(len);
@@ -62,6 +64,23 @@
     } catch (e) {
       return null;
     }
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = reader.result;
+        if (typeof res === 'string') {
+          const parts = res.split(',');
+          resolve(parts[1] || parts[0]);
+        } else {
+          resolve('');
+        }
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
   }
 
   function downloadBlob(blob, filename) {
@@ -100,12 +119,15 @@
   const soundPop = new Audio('sounds/drop_pop.mp3');
   soundPop.preload = 'auto';
 
+  let isSoundMuted = typeof window !== 'undefined' && localStorage.getItem('atmr_drop_sound_muted') === 'true';
+
   function getRandomDropSound() {
     const idx = Math.floor(Math.random() * dropSounds.length);
     return dropSounds[idx];
   }
 
   function playChime(type) {
+    if (isSoundMuted) return;
     try {
       if (type === 'success') {
         const audio = getRandomDropSound();
@@ -135,7 +157,7 @@
   }
 
   function playSyntheticChime(type) {
-    if (!audioCtx) return;
+    if (isSoundMuted || !audioCtx) return;
     try {
       if (audioCtx.state === 'suspended') audioCtx.resume();
       const now = audioCtx.currentTime;
@@ -249,8 +271,82 @@
       const decrypted = await this.decryptBytes(bytes, key);
       const decoder = new TextDecoder();
       return decoder.decode(decrypted);
+    },
+    async packAndEncryptZeroDb(data, key) {
+      const jsonStr = JSON.stringify(data);
+      const encoder = new TextEncoder();
+      const rawBytes = encoder.encode(jsonStr);
+      let payloadBytes = rawBytes;
+      let isGzipped = false;
+      if (typeof CompressionStream !== 'undefined') {
+        try {
+          const cs = new CompressionStream('gzip');
+          const stream = new Response(rawBytes).body.pipeThrough(cs);
+          const compressed = await new Response(stream).arrayBuffer();
+          if (compressed.byteLength < rawBytes.byteLength) {
+            payloadBytes = new Uint8Array(compressed);
+            isGzipped = true;
+          }
+        } catch (e) {}
+      }
+      const flagged = new Uint8Array(1 + payloadBytes.byteLength);
+      flagged[0] = isGzipped ? 0x01 : 0x00;
+      flagged.set(payloadBytes, 1);
+      const encrypted = await this.encryptBytes(flagged, key);
+      let binary = '';
+      for (let i = 0; i < encrypted.length; i++) binary += String.fromCharCode(encrypted[i]);
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+    async unpackAndDecryptZeroDb(b64url, key) {
+      let base64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
+      while (base64.length % 4) base64 += '=';
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const decryptedBuf = await this.decryptBytes(bytes, key);
+      const decrypted = new Uint8Array(decryptedBuf);
+      const isGzipped = decrypted[0] === 0x01;
+      const payloadData = decrypted.slice(1);
+      let jsonBytes = payloadData;
+      if (isGzipped && typeof DecompressionStream !== 'undefined') {
+        const ds = new DecompressionStream('gzip');
+        const stream = new Response(payloadData).body.pipeThrough(ds);
+        const decompressedBuf = await new Response(stream).arrayBuffer();
+        jsonBytes = new Uint8Array(decompressedBuf);
+      }
+      const decoder = new TextDecoder();
+      return JSON.parse(decoder.decode(jsonBytes));
     }
   };
+
+  // --- NATIVE BROWSER GZIP STREAMING UTILITIES ---
+  async function compressFileIfBeneficial(fileBlob, fileName) {
+    const lower = (fileName || '').toLowerCase();
+    const alreadyCompressed = /\.(zip|gz|tar|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|webm|mp3|m4a|aac|flac|ogg|jpg|jpeg|png|webp|gif|avif|heic|apk)$/.test(lower);
+    if (alreadyCompressed || typeof CompressionStream === 'undefined') {
+      return { blob: fileBlob, isCompressed: false };
+    }
+    try {
+      const cs = new CompressionStream('gzip');
+      const stream = fileBlob.stream().pipeThrough(cs);
+      const compressedBlob = await new Response(stream).blob();
+      if (compressedBlob.size < fileBlob.size * 0.95) {
+        return { blob: compressedBlob, isCompressed: true };
+      }
+    } catch (e) {}
+    return { blob: fileBlob, isCompressed: false };
+  }
+
+  async function decompressFileIfCompressed(blob, isCompressed) {
+    if (!isCompressed || typeof DecompressionStream === 'undefined') return blob;
+    try {
+      const ds = new DecompressionStream('gzip');
+      const stream = blob.stream().pipeThrough(ds);
+      return await new Response(stream).blob();
+    } catch (e) {
+      return blob;
+    }
+  }
 
   // --- DOM ELEMENTS ---
   const tabSend = document.getElementById('tab-send');
@@ -315,6 +411,7 @@
   const advancedDrawer = document.getElementById('advanced-drawer');
   const inputCustomPin = document.getElementById('input-custom-pin');
   const checkE2EE = document.getElementById('check-e2ee');
+  const checkZeroDb = document.getElementById('check-zero-db');
 
   const selectTtl = document.getElementById('select-ttl');
   const ttlLimitNotice = document.getElementById('ttl-limit-notice');
@@ -349,6 +446,7 @@
   const shareFilesBox = document.getElementById('share-files-box');
   const shareFilesChips = document.getElementById('share-files-chips');
   const shareE2eeBadge = document.getElementById('share-e2ee-badge');
+  const shareZeroDbBadge = document.getElementById('share-zero-db-badge');
   const shareP2pBadge = document.getElementById('share-p2p-badge');
   const shareP2pText = document.getElementById('share-p2p-text');
   const shareQrcodeCanvas = document.getElementById('share-qrcode-canvas');
@@ -364,6 +462,7 @@
   const receiveExpiryText = document.getElementById('receive-expiry-text');
   const receiveBurnNotice = document.getElementById('receive-burn-notice');
   const vaultE2eeBadge = document.getElementById('vault-e2ee-badge');
+  const vaultZeroDbBadge = document.getElementById('vault-zero-db-badge');
   const vaultP2pBadge = document.getElementById('vault-p2p-badge');
   const receivedLinkHero = document.getElementById('received-link-hero');
   const vaultLinkDomain = document.getElementById('vault-link-domain');
@@ -412,10 +511,17 @@
     setupInAppUpdater();
     setupMobileAppBanner();
     setupNativeSendIntent();
+    setupAndroidBackButton();
+    setupStatusBar();
+    setupSoundToggle();
+    setupNativeShare();
+    setupGlobalPaste();
+    setupVisibilityManager();
     checkDirectUrlOrActiveDrop();
+    window.addEventListener('hashchange', checkDirectUrlOrActiveDrop);
     updateHistoryBadge();
     const footerVersionVal = document.getElementById('footer-version-val');
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.33';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.0.0';
     if (footerVersionVal) footerVersionVal.textContent = CURRENT_VERSION;
   }
 
@@ -426,6 +532,7 @@
   }
 
   function switchTab(tab) {
+    triggerHaptic('light');
     if (tab === 'send') {
       tabSend.classList.add('active');
       tabReceive.classList.remove('active');
@@ -434,11 +541,19 @@
       tabReceive.classList.add('active');
       tabSend.classList.remove('active');
       showView('receive');
-      setTimeout(() => { if (pinCells[0]) pinCells[0].focus(); }, 100);
+      setTimeout(() => {
+        if (pinCells[0]) pinCells[0].focus();
+        checkClipboardForPin();
+      }, 100);
     }
   }
 
   function showView(viewName) {
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+
     [viewSend, viewReceive, viewShare, viewVault].forEach(v => {
       if (v) v.classList.remove('active');
     });
@@ -456,8 +571,39 @@
   }
 
   // --- 4-BOX PIN INPUTS & PASTE AUTO-DISTRIBUTION ---
+  const pinClipboardHelper = document.getElementById('pin-clipboard-helper');
+  const clipboardPinText = document.getElementById('clipboard-pin-text');
+  const btnPastePin = document.getElementById('btn-paste-pin');
+
+  async function checkClipboardForPin() {
+    if (!navigator.clipboard || !navigator.clipboard.readText || !pinClipboardHelper) return;
+    try {
+      const text = (await navigator.clipboard.readText() || '').trim();
+      let candidatePin = '';
+      const urlMatch = text.match(/\/([A-Za-z0-9]{4})(?:\/|#|\?|$)/);
+      if (urlMatch) candidatePin = urlMatch[1].toUpperCase();
+      else if (/^[A-Za-z0-9]{4}$/.test(text)) candidatePin = text.toUpperCase();
+
+      if (candidatePin && candidatePin.length === 4) {
+        if (clipboardPinText) clipboardPinText.textContent = candidatePin;
+        pinClipboardHelper.classList.remove('hidden');
+        if (btnPastePin) {
+          btnPastePin.onclick = () => {
+            candidatePin.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
+            pinClipboardHelper.classList.add('hidden');
+            fetchDropByPin(candidatePin);
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
   function setupPinInputs() {
     pinCells.forEach((cell, idx) => {
+      cell.addEventListener('focus', () => {
+        checkClipboardForPin();
+      });
+
       cell.addEventListener('input', (e) => {
         const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         cell.value = val ? val[val.length - 1] : '';
@@ -475,6 +621,10 @@
       cell.addEventListener('keydown', (e) => {
         if (e.key === 'Backspace' && !cell.value && idx > 0) {
           pinCells[idx - 1].focus();
+        } else if (e.key === 'ArrowLeft' && idx > 0) {
+          pinCells[idx - 1].focus();
+        } else if (e.key === 'ArrowRight' && idx < pinCells.length - 1) {
+          pinCells[idx + 1].focus();
         } else if (e.key === 'Enter') {
           const fullPin = getEnteredPin();
           if (fullPin.length === 4) {
@@ -487,6 +637,15 @@
       cell.addEventListener('paste', (e) => {
         e.preventDefault();
         const rawPaste = (e.clipboardData || window.clipboardData).getData('text').trim();
+
+        // Check if full Zero-Database Drop link was pasted
+        if (rawPaste.includes('zdrop=')) {
+          const parsed = parseZeroDbHash(rawPaste);
+          if (parsed) {
+            loadZeroDbDrop(parsed.zdrop, parsed.key, parsed.pin);
+            return;
+          }
+        }
         
         // Extract 4-char PIN even if a full URL like https://drop.atmr.workers.dev/A4G4#key=... was pasted
         let clean = '';
@@ -916,27 +1075,67 @@
     }
     stagedChipsList.classList.remove('hidden');
 
+    const grid = document.createElement('div');
+    grid.className = 'staged-preview-grid';
+
     stagedFiles.forEach((f, idx) => {
-      const chip = document.createElement('div');
-      chip.className = 'staged-chip';
+      const card = document.createElement('div');
+      card.className = 'staged-preview-card';
+      const fname = (f.name || '').toLowerCase();
+      const ftype = (f.type || '').toLowerCase();
+      const isVideo = ftype.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => fname.endsWith('.' + ext));
+      const isImage = ftype.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].some(ext => fname.endsWith('.' + ext));
+      const isPdf = fname.endsWith('.pdf');
+      const isZip = ['zip', 'rar', '7z', 'tar', 'gz'].some(ext => fname.endsWith('.' + ext));
+      const isCode = ['js', 'ts', 'jsx', 'tsx', 'html', 'css', 'json', 'py', 'go', 'rs', 'c', 'cpp', 'sh'].some(ext => fname.endsWith('.' + ext));
       const isDir = Boolean(f.path && f.path.includes('/'));
-      chip.innerHTML = `
-        <span class="chip-name" style="cursor:pointer;" title="Click to inspect preview: ${escapeHtml(f.path || f.name)}">
-          ${isDir ? '📁 ' : ''}${escapeHtml(f.name)}
-        </span>
-        <span class="chip-size">${formatBytes(f.size)}</span>
-        <button type="button" class="btn-remove-chip" data-idx="${idx}" title="Remove file">&times;</button>
-      `;
 
-      chip.querySelector('.chip-name').onclick = () => {
-        openFileInspector(f.fileHandle || f, null, null);
-      };
+      let glyph = isDir ? '📁' : (isZip ? '📦' : (isPdf ? '📕' : (isCode ? '⚡' : (isVideo ? '🎬' : '📄'))));
+      let glyphColor = isZip ? '#fbbf24' : (isPdf ? '#f87171' : (isCode ? '#38bdf8' : (isVideo ? '#c084fc' : '#94a3b8')));
 
-      stagedChipsList.appendChild(chip);
+      if (isImage && f.fileHandle) {
+        let thumbUrl = '';
+        try {
+          thumbUrl = URL.createObjectURL(f.fileHandle);
+        } catch (e) {}
+        card.innerHTML = `
+          <div class="staged-thumb-container" style="cursor: pointer;" title="Click to inspect: ${escapeHtml(f.name)}">
+            ${thumbUrl ? `<img src="${thumbUrl}" class="staged-thumb-img" alt="${escapeHtml(f.name)}" loading="lazy">` : `<span class="staged-file-glyph">🖼️</span>`}
+          </div>
+          <div class="staged-card-meta">
+            <span class="staged-card-name" title="${escapeHtml(f.path || f.name)}">${escapeHtml(f.name)}</span>
+            <span class="staged-card-size">${formatBytes(f.size)}</span>
+          </div>
+          <button type="button" class="staged-card-remove" data-idx="${idx}" title="Remove file">&times;</button>
+        `;
+      } else {
+        card.innerHTML = `
+          <div class="staged-thumb-container" style="cursor: pointer;" title="Click to inspect: ${escapeHtml(f.name)}">
+            <span class="staged-file-glyph" style="color: ${glyphColor};">${glyph}</span>
+          </div>
+          <div class="staged-card-meta">
+            <span class="staged-card-name" title="${escapeHtml(f.path || f.name)}">${escapeHtml(f.name)}</span>
+            <span class="staged-card-size">${formatBytes(f.size)}</span>
+          </div>
+          <button type="button" class="staged-card-remove" data-idx="${idx}" title="Remove file">&times;</button>
+        `;
+      }
+
+      const thumbClickTarget = card.querySelector('.staged-thumb-container');
+      if (thumbClickTarget) {
+        thumbClickTarget.onclick = () => {
+          openFileInspector(f.fileHandle || f, null, null);
+        };
+      }
+
+      grid.appendChild(card);
     });
 
-    stagedChipsList.querySelectorAll('.btn-remove-chip').forEach(btn => {
+    stagedChipsList.appendChild(grid);
+
+    stagedChipsList.querySelectorAll('.staged-card-remove').forEach(btn => {
       btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const idx = parseInt(e.currentTarget.getAttribute('data-idx'), 10);
         stagedFiles.splice(idx, 1);
         renderStagedChips();
@@ -967,6 +1166,9 @@
     inputText.addEventListener('input', detectLiveInput);
 
     btnSendDrop.addEventListener('click', async () => {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
       const text = inputText.value.trim();
       if (!text && stagedFiles.length === 0) {
         showToast('Please add text or select files');
@@ -977,11 +1179,12 @@
       btnSendDrop.querySelector('.btn-text').textContent = 'Preparing Drop...';
 
       try {
+        const isZeroDb = Boolean(checkZeroDb && checkZeroDb.checked);
         let isEncrypted = checkE2EE ? checkE2EE.checked : false;
         let e2eeKey = null;
         let e2eeKeyB64 = null;
 
-        if (isEncrypted) {
+        if (isEncrypted || isZeroDb) {
           e2eeKey = await CryptoEngine.generateKey();
           e2eeKeyB64 = await CryptoEngine.exportKeyB64(e2eeKey);
           currentE2EEKey = e2eeKey;
@@ -992,12 +1195,128 @@
         const ttlSeconds = parseInt(selectTtl.value, 10);
         const burnAfterRead = checkBurn.checked;
 
-        // Process files manifest
-        const CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB per chunk
+        // --- OPTION A: ZERO-DATABASE LINK (100% SERVERLESS, 0 DATABASE WRITES) ---
+        if (isZeroDb) {
+          btnSendDrop.querySelector('.btn-text').textContent = 'Encrypting URL Link...';
+
+          const totalFileSize = stagedFiles.reduce((acc, f) => acc + f.size, 0) + (text ? text.length : 0);
+          if (totalFileSize > 2.5 * 1024 * 1024) {
+            throw new Error('Zero-Database Links are optimized for notes and files under 2.5 MB. Please uncheck "Zero-Database Link" to use 24MB Cloudflare storage chunks for larger files.');
+          }
+
+          const zeroFiles = [];
+          for (const file of stagedFiles) {
+            let b64 = '';
+            let compressed = undefined;
+            if (file.fileHandle) {
+              const compRes = await compressFileIfBeneficial(file.fileHandle, file.name);
+              b64 = await fileToBase64(compRes.blob);
+              if (compRes.isCompressed) compressed = 'gzip';
+            }
+            zeroFiles.push({
+              id: file.id,
+              name: file.name,
+              path: file.path || '',
+              type: file.type || 'application/octet-stream',
+              size: file.size,
+              dataBase64: b64,
+              inlineDataBase64: b64,
+              compressed
+            });
+          }
+
+          const pin = customPin || ('Z' + Math.random().toString(36).substring(2, 5).toUpperCase());
+          const zeroPayload = {
+            pin,
+            text: text || undefined,
+            textType: detectTextType(text),
+            files: zeroFiles,
+            createdAt: Date.now(),
+            expiresAt: Date.now() + ttlSeconds * 1000,
+            ttlSeconds,
+            title: text ? text.slice(0, 40) : (zeroFiles.length ? `${zeroFiles.length} file(s)` : 'Zero-DB Drop'),
+            isZeroDb: true,
+          };
+
+          const payloadB64 = await CryptoEngine.packAndEncryptZeroDb(zeroPayload, e2eeKey);
+          const directUrl = `${window.location.origin}/#zdrop=${payloadB64}&k=${e2eeKeyB64}&p=${pin}`;
+
+          const data = {
+            code: pin,
+            directUrl,
+            expiresAt: zeroPayload.expiresAt,
+            ttlSeconds,
+            burnAfterRead: false,
+            isEncrypted: true,
+            isZeroDb: true,
+            rawText: text,
+            files: zeroFiles,
+            e2eeKeyB64,
+            itemCount: (text ? 1 : 0) + zeroFiles.length,
+            fileCount: zeroFiles.length,
+          };
+
+          playChime('success');
+          activeDropData = data;
+          isExplicitNewSend = false;
+
+          localStorage.setItem(SENDER_STORAGE_KEY, JSON.stringify(data));
+          addDropToVaultHistory({
+            code: pin,
+            createdAt: Date.now(),
+            expiresAt: data.expiresAt,
+            ttlSeconds,
+            burnAfterRead: false,
+            isEncrypted: true,
+            isZeroDb: true,
+            e2eeKeyB64,
+            direction: 'sent',
+            title: text ? text.slice(0, 40) : `${stagedFiles.length} file(s)`,
+            fileCount: stagedFiles.length,
+            status: 'active'
+          });
+
+          renderShareScreen(data);
+          showView('share');
+          showToast(`⚡ Zero-Database Drop #${pin} created! 0 DB writes used.`);
+          return;
+        }
+
+        // --- OPTION B: CLOUDFLARE DATABASE DROP (UPGRADED 24 MB CHUNKS & GZIP COMPRESSION) ---
+        // Process files manifest with zero-write inlining for small files (<2MB) and 24MB chunks
+        const CHUNK_SIZE = 24 * 1024 * 1024; // 24 MB per chunk (Cloudflare KV limit is 25 MB)
         const manifestFiles = [];
 
         for (const file of stagedFiles) {
-          const chunkCount = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+          let inlineDataBase64 = undefined;
+          let fileToUpload = file.fileHandle;
+          let isGzipped = false;
+
+          if (file.fileHandle) {
+            const compRes = await compressFileIfBeneficial(file.fileHandle, file.name);
+            if (compRes.isCompressed) {
+              fileToUpload = compRes.blob;
+              isGzipped = true;
+            }
+          }
+
+          // Zero-write inlining: pack small files (<2MB) directly into drop metadata
+          if (fileToUpload && fileToUpload.size <= 2 * 1024 * 1024) {
+            try {
+              if (isEncrypted && e2eeKey) {
+                const buffer = await fileToUpload.arrayBuffer();
+                const encrypted = await CryptoEngine.encryptBytes(buffer, e2eeKey);
+                inlineDataBase64 = btoa(String.fromCharCode(...new Uint8Array(encrypted)));
+              } else {
+                inlineDataBase64 = await fileToBase64(fileToUpload);
+              }
+            } catch (e) {
+              inlineDataBase64 = undefined;
+            }
+          }
+
+          const effectiveSize = fileToUpload ? fileToUpload.size : file.size;
+          const chunkCount = inlineDataBase64 ? 0 : Math.max(1, Math.ceil(effectiveSize / CHUNK_SIZE));
           manifestFiles.push({
             id: file.id,
             name: file.name,
@@ -1005,7 +1324,10 @@
             type: file.type,
             size: file.size,
             chunkCount,
-            chunkSize: CHUNK_SIZE
+            chunkSize: CHUNK_SIZE,
+            inlineDataBase64,
+            compressed: isGzipped ? 'gzip' : undefined,
+            uploadHandle: fileToUpload
           });
         }
 
@@ -1023,7 +1345,11 @@
           ttlSeconds,
           burnAfterRead,
           isEncrypted,
-          files: manifestFiles
+          files: manifestFiles.map(f => {
+            const copy = Object.assign({}, f);
+            delete copy.uploadHandle;
+            return copy;
+          })
         };
 
         const res = await fetch(getApiUrl('/api/drop'), {
@@ -1037,9 +1363,13 @@
           throw new Error(data.error || 'Failed to create drop');
         }
 
-        // Step 2: Stream binary chunks if files are present
-        if (stagedFiles.length > 0) {
-          await uploadFileChunksWithProgress(data.code, stagedFiles, CHUNK_SIZE, e2eeKey);
+        // Step 2: Stream binary chunks ONLY for files that were not inlined
+        const filesToChunk = manifestFiles.filter(f => !f.inlineDataBase64).map(f => ({
+          ...f,
+          fileHandle: f.uploadHandle || stagedFiles.find(s => s.id === f.id)?.fileHandle
+        }));
+        if (filesToChunk.length > 0) {
+          await uploadFileChunksWithProgress(data.code, filesToChunk, CHUNK_SIZE, e2eeKey);
         }
 
         playChime('success');
@@ -1079,6 +1409,7 @@
         startPickupWatcher(data.code);
 
       } catch (err) {
+        console.error('CREATE DROP ERROR:', err);
         showToast(err.message || 'Error creating drop');
         uploadProgressContainer.classList.add('hidden');
       } finally {
@@ -1174,14 +1505,75 @@
     ]
   };
 
+  let rtcPollInterval = null;
+  let rtcCandidateQueue = [];
+  let rtcCandidateTimer = null;
+  let rtcSendPromiseChain = Promise.resolve();
+
+  function stopWebRTCPolling() {
+    if (rtcPollInterval) {
+      clearInterval(rtcPollInterval);
+      rtcPollInterval = null;
+    }
+    if (rtcCandidateTimer) {
+      clearTimeout(rtcCandidateTimer);
+      rtcCandidateTimer = null;
+    }
+  }
+
+  function queueWebRTCSignal(code, from, type, payload) {
+    const sig = {
+      id: `${type}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      type,
+      payload,
+      timestamp: Date.now()
+    };
+
+    if (type === 'offer' || type === 'answer') {
+      // Immediate flush for critical SDP negotiation
+      sendWebRTCBatch(code, from, [sig]);
+    } else if (type === 'candidate') {
+      // 450ms debounce flush for Trickle ICE candidates (aggregates all host/srflx candidates into 1 single KV write)
+      rtcCandidateQueue.push(sig);
+      if (!rtcCandidateTimer) {
+        rtcCandidateTimer = setTimeout(() => {
+          rtcCandidateTimer = null;
+          if (rtcCandidateQueue.length > 0) {
+            const batch = rtcCandidateQueue.slice();
+            rtcCandidateQueue = [];
+            sendWebRTCBatch(code, from, batch);
+          }
+        }, 450);
+      }
+    }
+  }
+
+  function sendWebRTCBatch(code, from, signals) {
+    if (!signals || signals.length === 0) return;
+    // Chain sequentially to guarantee client-side serialized delivery without self-clobbering
+    rtcSendPromiseChain = rtcSendPromiseChain.then(async () => {
+      try {
+        await fetch(getApiUrl(`/api/webrtc/${code}/signal`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from, signals })
+        });
+      } catch (e) {
+        console.warn('WebRTC signal send failed:', e);
+      }
+    });
+  }
+
   function initWebRTCSender(code) {
     if (!window.RTCPeerConnection) return;
+    stopWebRTCPolling();
     try {
       activePeerConnection = new RTCPeerConnection(rtcConfig);
       activeDataChannel = activePeerConnection.createDataChannel('atmr_p2p_channel');
 
       activeDataChannel.onopen = () => {
         isP2PConnected = true;
+        stopWebRTCPolling();
         shareP2pBadge.classList.remove('hidden');
         shareP2pText.textContent = '⚡ Direct P2P Connected (100 MB/s)';
         showToast('Direct P2P LAN Channel Established! ⚡');
@@ -1189,20 +1581,28 @@
 
       activePeerConnection.onicecandidate = (e) => {
         if (e.candidate) {
-          sendWebRTCSignal(code, 'sender', 'candidate', e.candidate);
+          queueWebRTCSignal(code, 'sender', 'candidate', e.candidate);
+        }
+      };
+
+      activePeerConnection.onconnectionstatechange = () => {
+        if (activePeerConnection.connectionState === 'connected') {
+          stopWebRTCPolling();
         }
       };
 
       // Listen for incoming offers from receiver
       pollWebRTCSignals(code, 'sender', async (signal) => {
         if (signal.type === 'offer') {
-          if (activePeerConnection && activePeerConnection.signalingState === 'stable') {
+          if (activePeerConnection && (activePeerConnection.signalingState === 'stable' || activePeerConnection.signalingState === 'have-local-offer')) {
             try {
               await activePeerConnection.setRemoteDescription(new RTCSessionDescription(signal.payload));
               const answer = await activePeerConnection.createAnswer();
               await activePeerConnection.setLocalDescription(answer);
-              await sendWebRTCSignal(code, 'sender', 'answer', answer);
-            } catch (e) {}
+              queueWebRTCSignal(code, 'sender', 'answer', answer);
+            } catch (e) {
+              console.warn('Error handling WebRTC offer:', e);
+            }
           }
         } else if (signal.type === 'candidate' && signal.payload) {
           try {
@@ -1215,6 +1615,7 @@
 
   async function initWebRTCReceiver(code) {
     if (!window.RTCPeerConnection) return;
+    stopWebRTCPolling();
     try {
       activePeerConnection = new RTCPeerConnection(rtcConfig);
 
@@ -1222,6 +1623,7 @@
         activeDataChannel = e.channel;
         activeDataChannel.onopen = () => {
           isP2PConnected = true;
+          stopWebRTCPolling();
           vaultP2pBadge.classList.remove('hidden');
           showToast('Direct P2P LAN Connected! ⚡');
         };
@@ -1229,13 +1631,19 @@
 
       activePeerConnection.onicecandidate = (e) => {
         if (e.candidate) {
-          sendWebRTCSignal(code, 'receiver', 'candidate', e.candidate);
+          queueWebRTCSignal(code, 'receiver', 'candidate', e.candidate);
+        }
+      };
+
+      activePeerConnection.onconnectionstatechange = () => {
+        if (activePeerConnection.connectionState === 'connected') {
+          stopWebRTCPolling();
         }
       };
 
       const offer = await activePeerConnection.createOffer();
       await activePeerConnection.setLocalDescription(offer);
-      await sendWebRTCSignal(code, 'receiver', 'offer', offer);
+      queueWebRTCSignal(code, 'receiver', 'offer', offer);
 
       // Poll for answer
       pollWebRTCSignals(code, 'receiver', async (signal) => {
@@ -1243,7 +1651,9 @@
           if (activePeerConnection && activePeerConnection.signalingState === 'have-local-offer') {
             try {
               await activePeerConnection.setRemoteDescription(new RTCSessionDescription(signal.payload));
-            } catch (e) {}
+            } catch (e) {
+              console.warn('Error setting remote description:', e);
+            }
           }
         } else if (signal.type === 'candidate' && signal.payload) {
           try {
@@ -1254,38 +1664,63 @@
     } catch (e) {}
   }
 
-  async function sendWebRTCSignal(code, from, type, payload) {
-    try {
-      await fetch(getApiUrl(`/api/webrtc/${code}/signal`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, type, payload })
-      });
-    } catch (e) {}
-  }
-
   function pollWebRTCSignals(code, forPeer, onSignal) {
-    let active = true;
-    const interval = setInterval(async () => {
-      if (!active) return;
+    stopWebRTCPolling();
+    const seenSignalIds = new Set();
+    let pollCount = 0;
+    let lastSignalTimestamp = 0;
+
+    const tick = async () => {
+      if (isP2PConnected) {
+        stopWebRTCPolling();
+        return;
+      }
+      if (document.hidden) {
+        // Paused while tab is in background
+        return;
+      }
+      pollCount++;
       try {
-        const res = await fetch(getApiUrl(`/api/webrtc/${code}/signal?for=${forPeer}`));
+        const sinceQuery = lastSignalTimestamp > 0 ? `&since=${lastSignalTimestamp}` : '';
+        const res = await fetch(getApiUrl(`/api/webrtc/${code}/signal?for=${forPeer}${sinceQuery}`));
         if (res.ok) {
           const data = await res.json();
-          if (data.signals && data.signals.length > 0) {
+          if (data.latestTimestamp && data.latestTimestamp > lastSignalTimestamp) {
+            lastSignalTimestamp = data.latestTimestamp;
+          }
+          if (data.signals && Array.isArray(data.signals)) {
             for (const sig of data.signals) {
-              onSignal(sig);
+              const sigId = sig.id || `${sig.type}_${sig.timestamp}`;
+              if (!seenSignalIds.has(sigId)) {
+                seenSignalIds.add(sigId);
+                onSignal(sig);
+              }
             }
           }
         }
       } catch (e) {}
-    }, 1500);
 
-    setTimeout(() => { clearInterval(interval); active = false; }, 45000);
+      // Adaptive polling timeout (30 seconds max = 20 polls)
+      if (pollCount >= 20) {
+        stopWebRTCPolling();
+      }
+    };
+
+    rtcPollInterval = setInterval(tick, 1500);
+    // Initial immediate tick
+    setTimeout(tick, 200);
   }
 
   // --- RETRIEVE DROP & ZERO-KNOWLEDGE DECRYPTION ---
   async function fetchDropByPin(pin) {
+    // Check if this PIN belongs to a locally stored Zero-DB drop in Vault History
+    const historyItem = getVaultHistory().find(h => h.code === pin && h.isZeroDb && h.zdropB64 && h.e2eeKeyB64);
+    if (historyItem) {
+      clearPinInputs();
+      loadZeroDbDrop(historyItem.zdropB64, historyItem.e2eeKeyB64, pin);
+      return;
+    }
+
     btnFetchDrop.disabled = true;
     btnFetchDrop.textContent = 'Decrypting...';
 
@@ -1361,6 +1796,12 @@
       shareE2eeBadge.classList.remove('hidden');
     } else {
       shareE2eeBadge.classList.add('hidden');
+    }
+
+    if (data.isZeroDb) {
+      if (shareZeroDbBadge) shareZeroDbBadge.classList.remove('hidden');
+    } else {
+      if (shareZeroDbBadge) shareZeroDbBadge.classList.add('hidden');
     }
 
     // --- CREATOR DROP PAYLOAD OVERVIEW ---
@@ -1540,6 +1981,7 @@
           files: data.files || [],
           burnAfterRead: data.burnAfterRead,
           isEncrypted: data.isEncrypted,
+          isZeroDb: data.isZeroDb,
           expiresAt: data.expiresAt,
           ttlSeconds: data.ttlSeconds
         }, currentE2EEKey);
@@ -1549,7 +1991,11 @@
 
     btnCancelDrop.onclick = async () => {
       if (confirm(`Revoke and immediately delete drop #${data.code}?`)) {
-        await fetch(getApiUrl(`/api/drop/${data.code}`), { method: 'DELETE' });
+        if (!data.isZeroDb) {
+          try {
+            await fetch(getApiUrl(`/api/drop/${data.code}`), { method: 'DELETE' });
+          } catch (e) {}
+        }
         localStorage.removeItem(SENDER_STORAGE_KEY);
         activeDropData = null;
         updateVaultHistoryStatus(data.code, 'burned');
@@ -1582,6 +2028,12 @@
       vaultE2eeBadge.classList.add('hidden');
     }
 
+    if (drop.isZeroDb) {
+      vaultZeroDbBadge.classList.remove('hidden');
+    } else {
+      vaultZeroDbBadge.classList.add('hidden');
+    }
+
     // Text & Links
     if (drop.text) {
       receivedTextContainer.classList.remove('hidden');
@@ -1605,46 +2057,127 @@
       receivedTextContainer.classList.add('hidden');
     }
 
-    // Photos & Files
+    // Photos & Videos (Media Showcase)
     const files = drop.files || [];
-    const images = files.filter(f => f.type && f.type.startsWith('image/'));
-    const nonImages = files.filter(f => !f.type || !f.type.startsWith('image/'));
+    const mediaFiles = files.filter(f => {
+      const name = (f.name || '').toLowerCase();
+      const type = (f.type || '').toLowerCase();
+      return type.startsWith('image/') || type.startsWith('video/') ||
+        ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => name.endsWith('.' + ext));
+    });
+    const nonMediaFiles = files.filter(f => !mediaFiles.includes(f));
 
-    // Images Grid
-    if (images.length > 0) {
+    // Media Gallery (Photos + Videos)
+    if (mediaFiles.length > 0) {
       receivedImagesContainer.classList.remove('hidden');
-      imagesCount.textContent = images.length;
+      imagesCount.textContent = mediaFiles.length;
       receivedImagesGrid.innerHTML = '';
 
-      images.forEach(async (img) => {
+      mediaFiles.forEach(async (media) => {
+        const name = (media.name || '').toLowerCase();
+        const type = (media.type || '').toLowerCase();
+        const isVideo = type.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => name.endsWith('.' + ext));
+        const fileUrl = getApiUrl(`/api/file/${drop.code}/${media.id}`);
+
         const item = document.createElement('div');
-        item.className = 'gallery-item';
-        item.title = 'Click to inspect in full-screen lightbox';
-        const fileUrl = getApiUrl(`/api/file/${drop.code}/${img.id}`);
+        item.className = isVideo ? 'gallery-item video-gallery-item' : 'gallery-item';
+        item.title = isVideo ? 'Click to play / inspect video' : 'Click to inspect in full-screen lightbox';
 
-        const imgWrap = document.createElement('div');
-        imgWrap.className = 'gallery-img-wrap';
+        const wrap = document.createElement('div');
+        wrap.className = 'gallery-img-wrap';
 
-        const imgEl = document.createElement('img');
-        imgEl.className = 'gallery-img';
-        imgEl.alt = img.name;
-        imgEl.loading = 'lazy';
+        if (isVideo) {
+          const videoEl = document.createElement('video');
+          videoEl.className = 'gallery-video-thumb';
+          videoEl.muted = true;
+          videoEl.playsInline = true;
+          videoEl.preload = 'metadata';
 
-        const hoverBadge = document.createElement('div');
-        hoverBadge.className = 'gallery-hover-badge';
-        hoverBadge.innerHTML = `<span class="badge-icon">🔍</span><span>Inspect</span>`;
+          const playOverlay = document.createElement('div');
+          playOverlay.className = 'video-play-overlay';
+          playOverlay.innerHTML = `
+            <div class="video-play-btn-circle">
+              <svg width="16" height="16" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            </div>
+          `;
 
-        imgWrap.appendChild(imgEl);
-        imgWrap.appendChild(hoverBadge);
+          const badgeOverlay = document.createElement('div');
+          badgeOverlay.className = 'video-badge-overlay';
+          const extMatch = media.name.match(/\.([a-zA-Z0-9]+)$/);
+          const ext = extMatch ? extMatch[1].toUpperCase() : 'VIDEO';
+          badgeOverlay.innerHTML = `<span>🎬</span><span>${ext}</span>`;
+
+          wrap.appendChild(videoEl);
+          wrap.appendChild(playOverlay);
+          wrap.appendChild(badgeOverlay);
+
+          if (media.inlineDataBase64 || media.dataBase64) {
+            try {
+              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'video/mp4');
+              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
+              const blobUrl = URL.createObjectURL(blob);
+              videoEl.src = blobUrl;
+            } catch (e) {}
+          } else if (drop.isEncrypted && e2eeKey) {
+            try {
+              const res = await fetch(fileUrl);
+              const cipherBuf = await res.arrayBuffer();
+              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+              let blob = new Blob([plainBuf], { type: media.type || 'video/mp4' });
+              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
+              const blobUrl = URL.createObjectURL(blob);
+              videoEl.src = blobUrl;
+            } catch (e) {}
+          } else {
+            videoEl.src = fileUrl;
+          }
+        } else {
+          const imgEl = document.createElement('img');
+          imgEl.className = 'gallery-img';
+          imgEl.alt = media.name;
+          imgEl.loading = 'lazy';
+
+          const hoverBadge = document.createElement('div');
+          hoverBadge.className = 'gallery-hover-badge';
+          hoverBadge.innerHTML = `<span class="badge-icon">🔍</span><span>Inspect</span>`;
+
+          wrap.appendChild(imgEl);
+          wrap.appendChild(hoverBadge);
+
+          if (media.inlineDataBase64 || media.dataBase64) {
+            try {
+              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'image/jpeg');
+              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
+              const blobUrl = URL.createObjectURL(blob);
+              imgEl.src = blobUrl;
+            } catch (e) {
+              imgEl.alt = 'Preview failed';
+            }
+          } else if (drop.isEncrypted && e2eeKey) {
+            try {
+              const res = await fetch(fileUrl);
+              const cipherBuf = await res.arrayBuffer();
+              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+              let blob = new Blob([plainBuf], { type: media.type || 'image/jpeg' });
+              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
+              const blobUrl = URL.createObjectURL(blob);
+              imgEl.src = blobUrl;
+            } catch (e) {
+              imgEl.alt = 'Decryption failed';
+            }
+          } else {
+            imgEl.src = fileUrl;
+          }
+        }
 
         const footer = document.createElement('div');
         footer.className = 'gallery-item-footer';
         footer.innerHTML = `
-          <span class="gallery-item-name" title="${escapeHtml(img.name)}">${escapeHtml(img.name)}</span>
+          <span class="gallery-item-name" title="${escapeHtml(media.name)}">${escapeHtml(media.name)}</span>
           <div class="gallery-item-actions">
-            <button type="button" class="btn-gallery-action btn-inspect-action" title="Inspect image">
+            <button type="button" class="btn-gallery-action btn-inspect-action" title="${isVideo ? 'Play video' : 'Inspect image'}">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-              <span>Inspect</span>
+              <span>${isVideo ? 'Play' : 'Inspect'}</span>
             </button>
             <button type="button" class="btn-gallery-action btn-save-action" title="Save file">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -1655,34 +2188,44 @@
 
         item.onclick = (e) => {
           if (!e.target.closest('.btn-save-action')) {
-            openFileInspector(img, drop.code, e2eeKey);
+            openFileInspector(media, drop.code, e2eeKey);
           }
         };
 
-        if (drop.isEncrypted && e2eeKey) {
-          try {
-            const res = await fetch(fileUrl);
-            const cipherBuf = await res.arrayBuffer();
-            const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-            const blob = new Blob([plainBuf], { type: img.type || 'image/jpeg' });
-            const blobUrl = URL.createObjectURL(blob);
-            imgEl.src = blobUrl;
-            footer.querySelector('.btn-save-action').onclick = (e) => {
-              e.stopPropagation();
-              downloadBlob(blob, img.name);
-            };
-          } catch (e) {
-            imgEl.alt = 'Decryption failed';
+        footer.querySelector('.btn-save-action').onclick = async (e) => {
+          e.stopPropagation();
+          const btn = e.currentTarget;
+          if (media.inlineDataBase64 || media.dataBase64) {
+            btn.disabled = true;
+            try {
+              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'application/octet-stream');
+              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
+              downloadBlob(blob, media.name);
+            } catch (err) {
+              showToast('Download failed');
+            } finally {
+              btn.disabled = false;
+            }
+          } else if (drop.isEncrypted && e2eeKey) {
+            btn.disabled = true;
+            try {
+              const res = await fetch(fileUrl);
+              const cipherBuf = await res.arrayBuffer();
+              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+              let blob = new Blob([plainBuf], { type: media.type || 'application/octet-stream' });
+              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
+              downloadBlob(blob, media.name);
+            } catch (err) {
+              showToast('Download failed');
+            } finally {
+              btn.disabled = false;
+            }
+          } else {
+            triggerDirectDownload(fileUrl + '?download=true', media.name);
           }
-        } else {
-          imgEl.src = fileUrl;
-          footer.querySelector('.btn-save-action').onclick = (e) => {
-            e.stopPropagation();
-            triggerDirectDownload(fileUrl + '?download=true', img.name);
-          };
-        }
+        };
 
-        item.appendChild(imgWrap);
+        item.appendChild(wrap);
         item.appendChild(footer);
         receivedImagesGrid.appendChild(item);
       });
@@ -1690,21 +2233,29 @@
       receivedImagesContainer.classList.add('hidden');
     }
 
-    // Files List (Preserves Directory Structure + Instant Inspection)
-    if (nonImages.length > 0) {
+    // Files & Documents List (Preserves Directory Structure + Instant Inspection)
+    if (nonMediaFiles.length > 0) {
       receivedFilesContainer.classList.remove('hidden');
-      filesCount.textContent = nonImages.length;
+      filesCount.textContent = nonMediaFiles.length;
       receivedFilesList.innerHTML = '';
 
-      nonImages.forEach(file => {
+      nonMediaFiles.forEach(file => {
         const row = document.createElement('div');
         row.className = 'file-row';
         const isDir = Boolean(file.path && file.path.includes('/'));
         const fileUrl = getApiUrl(`/api/file/${drop.code}/${file.id}?download=true`);
 
+        const fname = (file.name || '').toLowerCase();
+        let icon = '📄';
+        if (isDir) icon = '📁';
+        else if (fname.endsWith('.pdf')) icon = '📕';
+        else if (fname.endsWith('.zip') || fname.endsWith('.tar') || fname.endsWith('.gz') || fname.endsWith('.7z') || fname.endsWith('.rar')) icon = '🗜️';
+        else if (fname.endsWith('.js') || fname.endsWith('.ts') || fname.endsWith('.html') || fname.endsWith('.css') || fname.endsWith('.py') || fname.endsWith('.json') || fname.endsWith('.md')) icon = '💻';
+        else if (fname.endsWith('.mp3') || fname.endsWith('.wav') || fname.endsWith('.ogg') || fname.endsWith('.flac') || fname.endsWith('.m4a')) icon = '🎵';
+
         row.innerHTML = `
           <div class="file-row-left" style="cursor:pointer;" title="Click to inspect preview">
-            <span class="file-icon">${isDir ? '📁' : '📄'}</span>
+            <span class="file-icon">${icon}</span>
             <div class="file-info">
               <span class="file-name" title="${escapeHtml(file.path || file.name)}">${escapeHtml(file.name)}</span>
               <span class="file-meta">${isDir ? escapeHtml(file.path) + ' • ' : ''}${formatBytes(file.size)}</span>
@@ -1726,14 +2277,28 @@
 
         row.querySelector('.btn-download-file').onclick = async (e) => {
           const btn = e.currentTarget;
-          if (drop.isEncrypted && e2eeKey) {
+          if (file.inlineDataBase64 || file.dataBase64) {
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+            try {
+              const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, file.type || 'application/octet-stream');
+              const blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
+              downloadBlob(blob, file.name);
+            } catch (err) {
+              showToast('Download failed');
+            } finally {
+              btn.disabled = false;
+              btn.textContent = 'Download';
+            }
+          } else if (drop.isEncrypted && e2eeKey) {
             btn.disabled = true;
             btn.textContent = 'Decrypting...';
             try {
               const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
               const cipherBuf = await res.arrayBuffer();
               const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-              const blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
+              let blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
+              blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
               downloadBlob(blob, file.name);
             } catch (err) {
               showToast('Decryption failed');
@@ -1757,13 +2322,18 @@
           try {
             const zip = new window.JSZip();
             for (const file of files) {
-              const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
               let blob = null;
-              if (drop.isEncrypted && e2eeKey) {
+              if (file.inlineDataBase64 || file.dataBase64) {
+                const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, file.type || 'application/octet-stream');
+                blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
+              } else if (drop.isEncrypted && e2eeKey) {
+                const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
                 const cipherBuf = await res.arrayBuffer();
                 const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
                 blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
+                blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
               } else {
+                const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
                 blob = await res.blob();
               }
               const zipPath = file.path || file.name;
@@ -1798,8 +2368,17 @@
     const isSender = isSenderOfDrop(drop.code);
 
     if (btnDeleteVault) {
-      if (isSender) {
+      if (drop.isZeroDb) {
         btnDeleteVault.classList.remove('hidden');
+        btnDeleteVault.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Clear From Vault';
+        btnDeleteVault.onclick = () => {
+          updateVaultHistoryStatus(drop.code, 'burned');
+          showToast(`Zero-DB drop #${drop.code} cleared from vault`);
+          switchTab('send');
+        };
+      } else if (isSender) {
+        btnDeleteVault.classList.remove('hidden');
+        btnDeleteVault.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Delete From Server';
         btnDeleteVault.onclick = async () => {
           if (confirm(`Permanently delete and burn drop #${drop.code} from server?`)) {
             btnDeleteVault.disabled = true;
@@ -1967,7 +2546,11 @@
       card.addEventListener('click', (e) => {
         if (e.target.closest('.history-btn-revoke')) return;
         closeVaultHistory();
-        fetchDropByPin(item.code);
+        if (item.isZeroDb && item.zdropB64 && item.e2eeKeyB64) {
+          loadZeroDbDrop(item.zdropB64, item.e2eeKeyB64, item.code);
+        } else {
+          fetchDropByPin(item.code);
+        }
       });
 
       const revokeBtn = card.querySelector('.history-btn-revoke');
@@ -1976,7 +2559,11 @@
           e.stopPropagation();
           const code = revokeBtn.getAttribute('data-code');
           if (confirm(`Revoke and wipe drop #${code}?`)) {
-            await fetch(getApiUrl(`/api/drop/${code}`), { method: 'DELETE' });
+            if (!item.isZeroDb) {
+              try {
+                await fetch(getApiUrl(`/api/drop/${code}`), { method: 'DELETE' });
+              } catch (err) {}
+            }
             updateVaultHistoryStatus(code, 'burned');
             renderVaultHistoryList(filter);
             showToast(`Drop #${code} revoked`);
@@ -1988,14 +2575,31 @@
     });
   }
 
-  // --- PICKUP WATCHER ---
+  // --- PICKUP WATCHER (ADAPTIVE BACKOFF + PAGE VISIBILITY SHIELD) ---
+  let pickupWatcherTimeout = null;
+
+  function stopPickupWatcher() {
+    if (pickupWatcherTimeout) {
+      clearTimeout(pickupWatcherTimeout);
+      pickupWatcherTimeout = null;
+    }
+  }
+
   function startPickupWatcher(code) {
-    let active = true;
-    const interval = setInterval(async () => {
-      if (!active || !activeDropData || activeDropData.code !== code) {
-        clearInterval(interval);
+    stopPickupWatcher();
+    let pollCount = 0;
+
+    const poll = async () => {
+      if (!activeDropData || activeDropData.code !== code) {
+        stopPickupWatcher();
         return;
       }
+      if (document.hidden) {
+        // Paused while tab is in background; will resume on visibilitychange
+        return;
+      }
+      pollCount++;
+
       try {
         const res = await fetch(getApiUrl(`/api/drop/${code}?peek=true`));
         if (res.ok) {
@@ -2006,12 +2610,25 @@
             shareStatusDot.style.background = '#38bdf8';
             updateVaultHistoryStatus(code, 'pickedUp');
             playChime('success');
-            clearInterval(interval);
-            active = false;
+            stopPickupWatcher();
+            return;
           }
         }
       } catch (e) {}
-    }, 2000);
+
+      // Stop polling after 10 minutes (max 100 polls)
+      if (pollCount >= 100) {
+        stopPickupWatcher();
+        return;
+      }
+
+      // Adaptive Backoff: 2s (first 10 polls) -> 4s (next 15 polls) -> 8s (thereafter)
+      // Eliminates ~75% of wasted KV reads on idle drop shares
+      const delay = pollCount < 10 ? 2000 : (pollCount < 25 ? 4000 : 8000);
+      pickupWatcherTimeout = setTimeout(poll, delay);
+    };
+
+    pickupWatcherTimeout = setTimeout(poll, 1500);
   }
 
   // --- HELPERS ---
@@ -2141,7 +2758,95 @@
     } catch (e) {}
   }
 
+  function parseZeroDbHash(str) {
+    if (!str) return null;
+    let hash = str;
+    if (hash.includes('#')) hash = hash.split('#')[1];
+    let zdrop = null;
+    let key = null;
+    let pin = null;
+
+    try {
+      const params = new URLSearchParams(hash);
+      zdrop = params.get('zdrop');
+      key = params.get('k') || params.get('key');
+      pin = params.get('p') || params.get('pin');
+    } catch (e) {}
+
+    if (!zdrop) {
+      const mZdrop = hash.match(/zdrop=([A-Za-z0-9_-]+)/);
+      if (mZdrop) zdrop = mZdrop[1];
+    }
+    if (!key) {
+      const mKey = hash.match(/(?:k|key)=([A-Za-z0-9_-]+)/);
+      if (mKey) key = mKey[1];
+    }
+    if (!pin) {
+      const mPin = hash.match(/(?:p|pin)=([A-Za-z0-9_-]+)/);
+      if (mPin) pin = mPin[1];
+    }
+
+    if (zdrop && key) {
+      return { zdrop, key, pin: pin || 'ZERO' };
+    }
+    return null;
+  }
+
+  async function loadZeroDbDrop(zdropB64, keyB64, pin = 'ZERO') {
+    try {
+      showToast('Decrypting Zero-DB Drop... ⚡');
+      const e2eeKey = await CryptoEngine.importKeyB64(keyB64);
+      const payload = await CryptoEngine.unpackAndDecryptZeroDb(zdropB64, e2eeKey);
+
+      const drop = {
+        code: payload.pin || pin || 'ZERO',
+        text: payload.text,
+        files: payload.files || [],
+        createdAt: payload.createdAt || Date.now(),
+        expiresAt: payload.expiresAt || (Date.now() + (payload.ttlSeconds || 600) * 1000),
+        ttlSeconds: payload.ttlSeconds || 600,
+        isEncrypted: true,
+        isZeroDb: true,
+        burnAfterRead: false,
+        itemCount: (payload.text ? 1 : 0) + (payload.files ? payload.files.length : 0),
+        fileCount: payload.files ? payload.files.length : 0,
+      };
+
+      addDropToVaultHistory({
+        code: drop.code,
+        createdAt: drop.createdAt,
+        expiresAt: drop.expiresAt,
+        itemCount: drop.itemCount,
+        fileCount: drop.fileCount,
+        title: payload.title || (drop.text ? drop.text.slice(0, 30) : `${drop.fileCount} file(s)`),
+        isEncrypted: true,
+        isZeroDb: true,
+        directUrl: window.location.href,
+        e2eeKeyB64: keyB64,
+        zdropB64,
+        status: 'active'
+      });
+
+      renderVaultScreen(drop, e2eeKey);
+      showView('vault');
+      playChime('success');
+      showToast('Zero-DB Drop unlocked! ⚡ (0 server requests)');
+    } catch (err) {
+      console.error('Failed to decrypt Zero-DB drop:', err);
+      showToast('Failed to decrypt Zero-DB link (corrupted or invalid key)');
+    }
+  }
+
   function checkDirectUrlOrActiveDrop() {
+    // 1. Check for Zero-DB URL hash link (#zdrop=...&k=...&p=...)
+    if (window.location.hash.includes('zdrop=')) {
+      const parsed = parseZeroDbHash(window.location.hash);
+      if (parsed) {
+        loadZeroDbDrop(parsed.zdrop, parsed.key, parsed.pin);
+        return;
+      }
+    }
+
     let path = window.location.pathname.replace(/^\//, '').toUpperCase();
     if (!path || path.length !== 4 || !/^[A-Z0-9]{4}$/.test(path)) {
       const hashMatch = window.location.hash.match(/^#([A-Za-z0-9]{4})(?:$|[^A-Za-z0-9])/);
@@ -2441,11 +3146,14 @@
     try {
       let blob = null;
 
-      // 1. Get Blob: Local File vs Remote Server Drop
+      // 1. Get Blob: Local File vs Remote Server Drop vs Zero-DB Inline
       if (file instanceof File || file instanceof Blob) {
         blob = file;
       } else if (file.fileHandle instanceof File || file.fileHandle instanceof Blob) {
         blob = file.fileHandle;
+      } else if (file.inlineDataBase64 || file.dataBase64) {
+        const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, mimeType);
+        blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
       } else if (dropCode && file.id) {
         const fileUrl = getApiUrl(`/api/file/${dropCode}/${file.id}`);
         const res = await fetch(fileUrl);
@@ -2454,7 +3162,8 @@
         if (e2eeKey) {
           const cipherBuf = await res.arrayBuffer();
           const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-          blob = new Blob([plainBuf], { type: mimeType || 'application/octet-stream' });
+          let rawBlob = new Blob([plainBuf], { type: mimeType || 'application/octet-stream' });
+          blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
         } else {
           blob = await res.blob();
         }
@@ -2608,7 +3317,7 @@
     const modalBytesText = document.getElementById('modal-download-bytes-text');
     const modalSpeedText = document.getElementById('modal-download-speed-text');
 
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.35';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.38';
     const footerVersionVal = document.getElementById('footer-version-val');
     if (footerVersionVal) footerVersionVal.textContent = CURRENT_VERSION;
     const infoCurrentVer = document.getElementById('info-current-ver');
@@ -2643,12 +3352,15 @@
         }
         const info = await res.json();
         if (isVersionGreater(info.version, CURRENT_VERSION)) {
-          const infoModal = document.getElementById('info-modal');
-          if (infoModal) {
-            infoModal.classList.remove('show');
-            infoModal.setAttribute('aria-hidden', 'true');
+          // On web browser, only show modal if user explicitly clicked manual check
+          if (manual || IS_NATIVE) {
+            const infoModal = document.getElementById('info-modal');
+            if (infoModal) {
+              infoModal.classList.remove('show');
+              infoModal.setAttribute('aria-hidden', 'true');
+            }
+            showUpdateModal(info);
           }
-          showUpdateModal(info);
         } else if (manual) {
           showToast(`You are on the latest version (v${CURRENT_VERSION}) ✨`);
         }
@@ -2703,7 +3415,10 @@
       return false;
     }
 
-    setTimeout(() => checkVersion(false), 2000);
+    // Only run automatic background update check on native Android APK
+    if (IS_NATIVE) {
+      setTimeout(() => checkVersion(false), 3000);
+    }
   }
 
   // --- ABOUT APP & WHAT'S NEW MODAL SYSTEM ---
@@ -2795,6 +3510,335 @@
     }
   }
 
+  // --- HAPTIC VIBRATION FEEDBACK (CAPACITOR & NATIVE FALLBACK) ---
+  function triggerHaptic(type = 'light') {
+    try {
+      if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics) {
+        if (type === 'success') {
+          window.Capacitor.Plugins.Haptics.notification({ type: 'SUCCESS' }).catch(() => {});
+        } else if (type === 'warning') {
+          window.Capacitor.Plugins.Haptics.notification({ type: 'WARNING' }).catch(() => {});
+        } else {
+          window.Capacitor.Plugins.Haptics.impact({ style: 'LIGHT' }).catch(() => {});
+        }
+      } else if (navigator.vibrate) {
+        navigator.vibrate(type === 'success' ? [20, 30, 20] : 15);
+      }
+    } catch (e) {}
+  }
+
+  // --- ANDROID HARDWARE / GESTURE BACK BUTTON INTERCEPTION ---
+  function setupAndroidBackButton() {
+    let lastBackPressTime = 0;
+
+    // 1. Capacitor Native App Plugin Listener (for Android APK)
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+      try {
+        window.Capacitor.Plugins.App.addListener('backButton', () => {
+          handleBackNavigation();
+        });
+      } catch (e) {}
+    }
+
+    // 2. Web History Popstate Listener (for Mobile / Desktop Web Browsers)
+    window.addEventListener('popstate', () => {
+      const modalClosed = closeTopmostModal();
+      if (!modalClosed) {
+        if (currentView === 'share' || currentView === 'vault') {
+          showView(activeTab || 'send');
+        } else if (activeTab === 'receive') {
+          switchTab('send');
+        }
+      }
+    });
+
+    function handleBackNavigation() {
+      // Step A: Close any active modals first
+      const modalClosed = closeTopmostModal();
+      if (modalClosed) {
+        triggerHaptic('light');
+        return;
+      }
+
+      // Step B: Return from Share / Vault views to Send / Receive tab
+      if (currentView === 'share' || currentView === 'vault') {
+        triggerHaptic('light');
+        showView(activeTab || 'send');
+        return;
+      }
+
+      // Step C: Switch from Receive tab to Send tab
+      if (activeTab === 'receive') {
+        triggerHaptic('light');
+        switchTab('send');
+        return;
+      }
+
+      // Step D: On root Send screen -> Double back press within 2 seconds to exit app
+      const now = Date.now();
+      if (now - lastBackPressTime < 2000) {
+        if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
+          window.Capacitor.Plugins.App.exitApp();
+        }
+      } else {
+        lastBackPressTime = now;
+        showToast('Press back again to exit 🚪');
+        triggerHaptic('warning');
+      }
+    }
+
+    function closeTopmostModal() {
+      // 1. Inspector Lightbox Modal
+      const inspectorModal = document.getElementById('inspector-modal');
+      if (inspectorModal && inspectorModal.classList.contains('show')) {
+        closeFileInspector();
+        return true;
+      }
+
+      // 2. QR Scanner Viewfinder
+      const qrModal = document.getElementById('qr-modal');
+      if (qrModal && qrModal.classList.contains('active')) {
+        stopQRScanner();
+        return true;
+      }
+
+      // 3. Camera Viewfinder
+      const cameraModal = document.getElementById('camera-modal');
+      if (cameraModal && cameraModal.classList.contains('active')) {
+        stopCamera();
+        return true;
+      }
+
+      // 4. Info / About / Changelog Modal
+      const infoModal = document.getElementById('info-modal');
+      if (infoModal && infoModal.classList.contains('show')) {
+        infoModal.classList.remove('show');
+        infoModal.setAttribute('aria-hidden', 'true');
+        return true;
+      }
+
+      // 5. Vault History Modal
+      const historyModal = document.getElementById('history-modal');
+      if (historyModal && historyModal.classList.contains('show')) {
+        closeVaultHistory();
+        return true;
+      }
+
+      // 6. In-App Update Modal
+      const updateModal = document.getElementById('update-modal');
+      if (updateModal && updateModal.classList.contains('show')) {
+        updateModal.classList.remove('show');
+        return true;
+      }
+
+      return false;
+    }
+  }
+
+  // --- CAPACITOR STATUS BAR CONTROL (PREVENTS APP/STATUS BAR BLENDING) ---
+  function setupStatusBar() {
+    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.StatusBar) {
+      const StatusBar = window.Capacitor.Plugins.StatusBar;
+      try {
+        StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+        StatusBar.setStyle({ style: 'DARK' }).catch(() => {});
+        StatusBar.setBackgroundColor({ color: '#07080B' }).catch(() => {});
+        StatusBar.show().catch(() => {});
+      } catch (e) {
+        console.warn('Status bar setup error:', e);
+      }
+    }
+  }
+
+  // --- SOUND TOGGLE & AUDIO CONTROL ---
+  function setupSoundToggle() {
+    const btnToggleSound = document.getElementById('btn-toggle-sound');
+    const soundIconOn = document.getElementById('sound-icon-on');
+    const soundIconOff = document.getElementById('sound-icon-off');
+
+    function renderSoundUI() {
+      if (!btnToggleSound) return;
+      if (isSoundMuted) {
+        btnToggleSound.classList.add('muted');
+        btnToggleSound.title = 'Sound Effects: MUTED (Click to Unmute)';
+        if (soundIconOn) soundIconOn.classList.add('hidden');
+        if (soundIconOff) soundIconOff.classList.remove('hidden');
+      } else {
+        btnToggleSound.classList.remove('muted');
+        btnToggleSound.title = 'Sound Effects: ON (Click to Mute)';
+        if (soundIconOn) soundIconOn.classList.remove('hidden');
+        if (soundIconOff) soundIconOff.classList.add('hidden');
+      }
+    }
+
+    renderSoundUI();
+
+    if (btnToggleSound) {
+      btnToggleSound.addEventListener('click', () => {
+        isSoundMuted = !isSoundMuted;
+        localStorage.setItem('atmr_drop_sound_muted', isSoundMuted ? 'true' : 'false');
+        renderSoundUI();
+        if (!isSoundMuted) playChime('copy');
+      });
+    }
+  }
+
+  // --- NATIVE WEB SHARE SHEET TRIGGER ---
+  function setupNativeShare() {
+    const btnNativeShare = document.getElementById('btn-native-share');
+    if (!btnNativeShare) return;
+
+    btnNativeShare.addEventListener('click', async () => {
+      const shareUrlInput = document.getElementById('share-direct-url');
+      const shareUrl = shareUrlInput ? shareUrlInput.value : window.location.href;
+      const pin = activeDropData?.code || 'DROP';
+
+      const shareData = {
+        title: `The Daily Drop #${pin}`,
+        text: `Pick up files and notes with PIN #${pin} on The Daily Drop`,
+        url: shareUrl,
+        dialogTitle: `Share Drop #${pin}`
+      };
+
+      // 1. Try Capacitor Native Share (Android APK system share sheet)
+      if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Share) {
+        try {
+          await window.Capacitor.Plugins.Share.share(shareData);
+          showToast('Shared successfully! 🚀');
+          return;
+        } catch (err) {
+          const errMsg = (err && (err.message || err.toString())) || '';
+          if (errMsg.toLowerCase().includes('cancel') || errMsg.toLowerCase().includes('abort')) {
+            return; // User dismissed share dialog cleanly
+          }
+          console.warn('Capacitor native share error, falling back:', err);
+        }
+      }
+
+      // 2. Try Web Share API (Mobile Browsers on HTTPS)
+      if (navigator.share) {
+        try {
+          await navigator.share({
+            title: shareData.title,
+            text: shareData.text,
+            url: shareData.url,
+          });
+          showToast('Shared successfully! 🚀');
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') {
+            return; // User dismissed share sheet
+          }
+          console.warn('navigator.share error, falling back:', err);
+        }
+      }
+
+      // 3. Fallback: Copy direct URL to clipboard if native share sheet unavailable
+      copyShareUrl();
+    });
+  }
+
+  function copyShareUrl() {
+    const input = document.getElementById('share-direct-url');
+    if (!input) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(input.value).then(() => {
+        if (document.activeElement && typeof document.activeElement.blur === 'function') {
+          document.activeElement.blur();
+        }
+        playChime('copy');
+        showToast('Link copied to clipboard! 📋');
+      }).catch(() => {
+        fallbackCopyInput(input);
+      });
+    } else {
+      fallbackCopyInput(input);
+    }
+  }
+
+  function fallbackCopyInput(input) {
+    input.select();
+    try {
+      document.execCommand('copy');
+      playChime('copy');
+      showToast('Link copied to clipboard! 📋');
+    } catch (e) {
+      showToast('Failed to copy link');
+    }
+    if (typeof input.blur === 'function') input.blur();
+  }
+
+  // --- GLOBAL CLIPBOARD PASTE (SCREENSHOTS, FILES & PINS) ---
+  function setupGlobalPaste() {
+    window.addEventListener('paste', async (e) => {
+      const activeEl = document.activeElement;
+      if (activeEl && (activeEl.id === 'input-text' || activeEl.id === 'input-custom-pin')) {
+        return; // Allow default textarea/input typing
+      }
+
+      const clipboardData = e.clipboardData || window.clipboardData;
+      if (!clipboardData) return;
+
+      // Check for pasted images or files (e.g. Snipping Tool screenshots)
+      const items = clipboardData.items;
+      if (items && items.length > 0) {
+        const pastedFiles = [];
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) pastedFiles.push(f);
+          }
+        }
+        if (pastedFiles.length > 0) {
+          e.preventDefault();
+          handleFiles(pastedFiles);
+          switchTab('send');
+          showToast(`Pasted ${pastedFiles.length} file(s) from clipboard! 📋`);
+          playChime('copy');
+          return;
+        }
+      }
+
+      // Check for pasted PIN code or Zero-DB hash outside text areas
+      const text = (clipboardData.getData('text') || '').trim();
+      if (text) {
+        if (text.includes('zdrop=')) {
+          e.preventDefault();
+          const parsed = parseZeroDbHash(text);
+          if (parsed) {
+            loadZeroDbDrop(parsed.zdrop, parsed.key, parsed.pin);
+            return;
+          }
+        }
+
+        let pin = '';
+        const urlMatch = text.match(/\/([A-Za-z0-9]{4})(?:\/|#|\?|$)/);
+        if (urlMatch) pin = urlMatch[1].toUpperCase();
+        else if (/^[A-Za-z0-9]{4}$/.test(text)) pin = text.toUpperCase();
+
+        if (pin && pin.length === 4) {
+          e.preventDefault();
+          switchTab('receive');
+          pin.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
+          fetchDropByPin(pin);
+        }
+      }
+    });
+  }
+
+  // --- PAGE VISIBILITY MANAGER (PAUSES BACKGROUND POLLING TO SHIELD KV) ---
+  function setupVisibilityManager() {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        // User refocused tab: perform an immediate sync check if drop is active
+        if (activeDropData && activeDropData.code) {
+          startPickupWatcher(activeDropData.code);
+        }
+      }
+    });
+  }
+
   // Run on DOM ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
@@ -2803,3 +3847,4 @@
   }
 
 })();
+

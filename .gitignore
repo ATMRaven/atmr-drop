@@ -2,6 +2,10 @@ node_modules/
 .wrangler/
 .hermes/
 dist/
+downloads/
+screenshot_*.png
+*.tmp
+*.log
 android/app/build/
 android/.gradle/
 android/build/
@@ -9,3 +13,4 @@ android/local.properties
 android/captures/
 .DS_Store
 Thumbs.db
+

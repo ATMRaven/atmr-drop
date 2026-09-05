@@ -1,0 +1,332 @@
+{
+  "baseline": {
+    "read": 254,
+    "write": 162,
+    "delete": 0,
+    "list": 6,
+    "raw": [
+      {
+        "dimensions": {
+          "actionType": "write",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 162
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "list",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 6
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "read",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 254
+        }
+      }
+    ]
+  },
+  "check1_at_3m": {
+    "read": 436,
+    "write": 226,
+    "delete": 84,
+    "list": 6,
+    "raw": [
+      {
+        "dimensions": {
+          "actionType": "write",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 226
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "delete",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 84
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "list",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 6
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "read",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 436
+        }
+      }
+    ]
+  },
+  "check2_at_6m": {
+    "read": 436,
+    "write": 226,
+    "delete": 84,
+    "list": 6,
+    "raw": [
+      {
+        "dimensions": {
+          "actionType": "write",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 226
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "delete",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 84
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "list",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 6
+        }
+      },
+      {
+        "dimensions": {
+          "actionType": "read",
+          "namespaceId": "0edc2a27d1b742cb8d8c4449decb37f2"
+        },
+        "sum": {
+          "requests": 436
+        }
+      }
+    ]
+  },
+  "stabilized": true,
+  "finalDelta": {
+    "read": 182,
+    "write": 64,
+    "delete": 84,
+    "list": 0
+  },
+  "totalRuns": 20,
+  "successCount": 20,
+  "avgPerDrop": {
+    "read": 9.1,
+    "write": 3.2,
+    "delete": 4.2,
+    "list": 0
+  },
+  "maxCapacity": {
+    "read": 10989,
+    "write": 312,
+    "delete": 238,
+    "list": null
+  },
+  "bindingConstraint": "delete",
+  "safeDailyDropCapacity": 238,
+  "anyListOperationsTriggered": false,
+  "listOperationCount": 0,
+  "results": [
+    {
+      "runIndex": 1,
+      "pin": "QF1X",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 5356,
+      "errors": []
+    },
+    {
+      "runIndex": 2,
+      "pin": "2I8F",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4222,
+      "errors": []
+    },
+    {
+      "runIndex": 3,
+      "pin": "QK71",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4029,
+      "errors": []
+    },
+    {
+      "runIndex": 4,
+      "pin": "0TX6",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4240,
+      "errors": []
+    },
+    {
+      "runIndex": 5,
+      "pin": "K1HS",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4097,
+      "errors": []
+    },
+    {
+      "runIndex": 6,
+      "pin": "SL3I",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4093,
+      "errors": []
+    },
+    {
+      "runIndex": 7,
+      "pin": "G0I4",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4072,
+      "errors": []
+    },
+    {
+      "runIndex": 8,
+      "pin": "GGOE",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4066,
+      "errors": []
+    },
+    {
+      "runIndex": 9,
+      "pin": "TINC",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4014,
+      "errors": []
+    },
+    {
+      "runIndex": 10,
+      "pin": "53LC",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4044,
+      "errors": []
+    },
+    {
+      "runIndex": 11,
+      "pin": "VE9C",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4073,
+      "errors": []
+    },
+    {
+      "runIndex": 12,
+      "pin": "3E79",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4039,
+      "errors": []
+    },
+    {
+      "runIndex": 13,
+      "pin": "8DHD",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4019,
+      "errors": []
+    },
+    {
+      "runIndex": 14,
+      "pin": "UEAM",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4022,
+      "errors": []
+    },
+    {
+      "runIndex": 15,
+      "pin": "1G9J",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4074,
+      "errors": []
+    },
+    {
+      "runIndex": 16,
+      "pin": "BQIH",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4029,
+      "errors": []
+    },
+    {
+      "runIndex": 17,
+      "pin": "J6IV",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4057,
+      "errors": []
+    },
+    {
+      "runIndex": 18,
+      "pin": "DAD4",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4054,
+      "errors": []
+    },
+    {
+      "runIndex": 19,
+      "pin": "X9SM",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4067,
+      "errors": []
+    },
+    {
+      "runIndex": 20,
+      "pin": "WPOF",
+      "success": true,
+      "p2pEstablished": true,
+      "fileDownloaded": true,
+      "durationMs": 4011,
+      "errors": []
+    }
+  ]
+}

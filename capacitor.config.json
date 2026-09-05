@@ -6,7 +6,7 @@
   "plugins": {
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#0A0A0A",
+      "backgroundColor": "#07080B",
       "overlaysWebView": false
     },
     "SplashScreen": {

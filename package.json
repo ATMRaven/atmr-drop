@@ -1,6 +1,6 @@
 {
   "name": "atmr-drop",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Ultra-fast cross-device text, image, and file drop web app on Cloudflare Worker + KV + R2",
   "main": "src/index.ts",
   "bin": {
@@ -35,8 +35,12 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.5.0",
+    "@capacitor/app": "^8.1.1",
     "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/share": "^8.0.1",
+    "@capacitor/status-bar": "^8.0.3",
     "jsqr": "^1.4.0"
   }
 }

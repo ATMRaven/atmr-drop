@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
   <title>Drop • Instant Cross-Device Transfer</title>
   <meta name="description" content="Minimalist, ultra-fast cross-device text, photo, and file transfer with WebRTC P2P and Zero-Knowledge E2EE.">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#07090e">
+  <meta name="theme-color" content="#07080b">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Drop">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -32,6 +32,10 @@
         </a>
       </div>
       <div class="header-right-actions">
+        <button type="button" id="btn-toggle-sound" class="btn-sound-toggle" title="Sound Effects: ON (Click to Mute)" aria-label="Toggle Sound Effects">
+          <svg id="sound-icon-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+          <svg id="sound-icon-off" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+        </button>
         <button type="button" id="btn-open-info" class="btn-info-toggle" title="About App & What's New" aria-label="About and What's New">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
         </button>
@@ -199,6 +203,18 @@
                 </div>
               </label>
             </div>
+
+            <!-- Zero-Database URL Link (Fragment Drop) -->
+            <div class="advanced-field">
+              <label class="clean-toggle zero-db-toggle">
+                <input type="checkbox" id="check-zero-db">
+                <span class="toggle-track"></span>
+                <div class="e2ee-toggle-label-wrap">
+                  <span class="zero-db-badge-pill">⚡ Zero-Database Link</span>
+                  <span class="advanced-sublabel">Stored 100% in URL fragment (0 database writes, unlimited)</span>
+                </div>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -247,6 +263,14 @@
           <input type="text" id="pin-digit-4" class="pin-box" maxlength="1" autocomplete="off">
         </div>
 
+        <!-- Smart Clipboard PIN Paste Helper -->
+        <div id="pin-clipboard-helper" class="pin-clipboard-helper hidden">
+          <button type="button" id="btn-paste-pin" class="btn-paste-pin-pill">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span>Paste PIN from Clipboard (<strong id="clipboard-pin-text">ABCD</strong>)</span>
+          </button>
+        </div>
+
         <!-- QR Scanner Fast Action Button -->
         <div class="receive-quick-actions">
           <button type="button" id="btn-scan-qr" class="btn-qr-scan-action">
@@ -290,8 +314,11 @@
           <span class="pin-hint">Click to copy</span>
         </div>
 
-        <!-- P2P & E2EE Badges -->
+        <!-- P2P, E2EE & Zero-DB Badges -->
         <div id="share-badges-row" class="share-badges-row">
+          <div id="share-zero-db-badge" class="badge-pill cyan-pill hidden">
+            <span>⚡ Zero-Database Link (100% Serverless)</span>
+          </div>
           <div id="share-e2ee-badge" class="badge-pill gold-pill hidden">
             <span>🔐 Zero-Knowledge E2EE</span>
           </div>
@@ -344,7 +371,13 @@
 
         <div class="copy-url-group">
           <input type="text" id="share-direct-url" class="clean-input readonly" readonly>
-          <button id="btn-copy-url" class="btn-secondary">Copy Link</button>
+          <div class="copy-url-actions">
+            <button id="btn-copy-url" class="btn-secondary">Copy Link</button>
+            <button type="button" id="btn-native-share" class="btn-primary btn-share-native" title="Share via System Apps (WhatsApp, Messages, AirDrop)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+              <span>Share</span>
+            </button>
+          </div>
         </div>
 
         <div id="share-burn-badge" class="burn-alert hidden">
@@ -378,8 +411,11 @@
           <span id="receive-expiry-text" class="time-badge">14:59</span>
         </div>
 
-        <!-- Transfer Tech Badges (P2P / E2EE) -->
+        <!-- Transfer Tech Badges (P2P / E2EE / Zero-DB) -->
         <div class="vault-tech-row">
+          <div id="vault-zero-db-badge" class="badge-pill cyan-pill hidden">
+            <span>⚡ Zero-Database Drop (Decrypted from URL)</span>
+          </div>
           <div id="vault-e2ee-badge" class="badge-pill gold-pill hidden">
             <span>🔐 Zero-Knowledge Decrypted</span>
           </div>
@@ -430,10 +466,10 @@
           <div id="received-text-content" class="text-preview-box"></div>
         </div>
 
-        <!-- Received Images -->
+        <!-- Received Media & Photos -->
         <div id="received-images-container" class="vault-block hidden">
           <div class="block-top">
-            <span class="block-label">Photos (<span id="images-count">0</span>)</span>
+            <span class="block-label" id="received-media-label">Media &amp; Photos (<span id="images-count">0</span>)</span>
           </div>
           <div id="received-images-grid" class="image-gallery-grid"></div>
         </div>
@@ -465,7 +501,9 @@
     <footer class="app-footer">
       <span>drop.atmr.workers.dev</span>
       <span class="footer-dot">•</span>
-      <button type="button" id="btn-check-update" class="footer-version-btn" title="Check for updates">v<span id="footer-version-val">1.0.34</span></button>
+      <button type="button" id="btn-check-update" class="footer-version-btn" title="Check for updates">v<span id="footer-version-val">2.0.0</span></button>
+      <span class="footer-dot">•</span>
+      <a href="/metrics" class="footer-metrics-link" style="color: var(--text-muted); text-decoration: none; font-size: 11px; transition: color 0.15s ease;" onmouseover="this.style.color='#38bdf8'" onmouseout="this.style.color='var(--text-muted)'">Stats &amp; Impact</a>
       <span class="footer-dot">•</span>
       <span>Encrypted P2P &amp; Edge</span>
     </footer>
@@ -620,7 +658,7 @@
         <button type="button" id="tab-info-changelog" class="info-pill-btn" data-tab="changelog">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path></svg>
           <span>What's New</span>
-          <span class="changelog-badge-new">v1.0.34</span>
+          <span class="changelog-badge-new">v2.0.0</span>
         </button>
       </div>
 
@@ -722,7 +760,7 @@
           <div class="changelog-header-action-row">
             <div class="changelog-current-info">
               <span class="changelog-current-label">Installed:</span>
-              <span class="changelog-current-badge">v<span id="info-current-ver">1.0.34</span></span>
+              <span class="changelog-current-badge">v<span id="info-current-ver">1.0.38</span></span>
             </div>
             <button type="button" id="btn-manual-check-update" class="btn-primary sm btn-update-action-trigger">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
