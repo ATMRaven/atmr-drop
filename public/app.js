@@ -83,21 +83,128 @@
     });
   }
 
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = reader.result;
+        if (typeof res === 'string') {
+          const parts = res.split(',');
+          resolve(parts[1] || parts[0]);
+        } else {
+          resolve('');
+        }
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
   }
 
-  function triggerDirectDownload(url, filename) {
+  async function downloadBlob(blob, filename) {
+    if (!blob) return;
+    const safeFilename = filename || 'download_' + Date.now();
+
+    // 1. Native Capacitor File Downloader Plugin (Android)
+    const FileDownloader = window.Capacitor?.Plugins?.FileDownloader;
+    if (FileDownloader) {
+      try {
+        // Proactively request Android permissions so user sees the native permission dialog
+        try {
+          if (typeof FileDownloader.requestFilePermissions === 'function') {
+            await FileDownloader.requestFilePermissions();
+          } else if (typeof FileDownloader.requestPermissions === 'function') {
+            await FileDownloader.requestPermissions({ permissions: ['storage', 'notifications'] });
+          }
+        } catch (permErr) {
+          console.warn('FileDownloader permission check notice:', permErr);
+        }
+
+        const b64 = await blobToBase64(blob);
+        const result = await FileDownloader.saveFile({
+          filename: safeFilename,
+          data: b64,
+          mimeType: blob.type || 'application/octet-stream'
+        });
+
+        playChime('copy');
+        showToast(`Saved "${safeFilename}" to Downloads! 📥`);
+        return result;
+      } catch (nativeErr) {
+        console.warn('Native FileDownloader save failed:', nativeErr);
+        const errStr = (nativeErr && (nativeErr.message || nativeErr.error)) || String(nativeErr);
+        if (errStr.includes('Storage permission') || errStr.includes('PERMISSION_DENIED') || errStr.includes('denied')) {
+          showToast('⚠️ Storage permission required to download files');
+          return;
+        }
+      }
+    }
+
+    // 2. Browser standard download fallback
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) {
+      console.error('Browser download failed:', e);
+      showToast('Download failed');
+    }
+  }
+
+  async function triggerDirectDownload(url, filename) {
+    if (!url) return;
+    const safeFilename = filename || 'download_' + Date.now();
+    const fullUrl = getApiUrl(url);
+
+    // 1. Native Capacitor File Downloader Plugin (Android)
+    const FileDownloader = window.Capacitor?.Plugins?.FileDownloader;
+    if (FileDownloader) {
+      try {
+        try {
+          if (typeof FileDownloader.requestFilePermissions === 'function') {
+            await FileDownloader.requestFilePermissions();
+          } else if (typeof FileDownloader.requestPermissions === 'function') {
+            await FileDownloader.requestPermissions({ permissions: ['storage', 'notifications'] });
+          }
+        } catch (permErr) {
+          console.warn('FileDownloader permission check notice:', permErr);
+        }
+
+        const result = await FileDownloader.downloadUrl({
+          url: fullUrl,
+          filename: safeFilename
+        });
+
+        playChime('copy');
+        showToast(`Downloading "${safeFilename}" to Downloads... 📥`);
+        return result;
+      } catch (nativeErr) {
+        console.warn('Native downloadUrl error, trying fetch fallback:', nativeErr);
+        const errStr = (nativeErr && (nativeErr.message || nativeErr.error)) || String(nativeErr);
+        if (errStr.includes('Storage permission') || errStr.includes('PERMISSION_DENIED') || errStr.includes('denied')) {
+          showToast('⚠️ Storage permission required to download files');
+          return;
+        }
+
+        // Fallback: fetch blob and save via downloadBlob
+        try {
+          const resp = await fetch(fullUrl);
+          const blob = await resp.blob();
+          return await downloadBlob(blob, safeFilename);
+        } catch (fErr) {
+          console.warn('Fetch fallback failed:', fErr);
+        }
+      }
+    }
+
+    // 2. Browser standard download fallback
     const a = document.createElement('a');
-    a.href = url;
-    if (filename) a.download = filename;
+    a.href = fullUrl;
+    if (safeFilename) a.download = safeFilename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -521,7 +628,7 @@
     window.addEventListener('hashchange', checkDirectUrlOrActiveDrop);
     updateHistoryBadge();
     const footerVersionVal = document.getElementById('footer-version-val');
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.0.0';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.0.2';
     if (footerVersionVal) footerVersionVal.textContent = CURRENT_VERSION;
   }
 
@@ -2200,7 +2307,7 @@
             try {
               const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'application/octet-stream');
               const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
-              downloadBlob(blob, media.name);
+              await downloadBlob(blob, media.name);
             } catch (err) {
               showToast('Download failed');
             } finally {
@@ -2214,14 +2321,14 @@
               const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
               let blob = new Blob([plainBuf], { type: media.type || 'application/octet-stream' });
               blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
-              downloadBlob(blob, media.name);
+              await downloadBlob(blob, media.name);
             } catch (err) {
               showToast('Download failed');
             } finally {
               btn.disabled = false;
             }
           } else {
-            triggerDirectDownload(fileUrl + '?download=true', media.name);
+            await triggerDirectDownload(fileUrl + '?download=true', media.name);
           }
         };
 
@@ -2283,7 +2390,7 @@
             try {
               const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, file.type || 'application/octet-stream');
               const blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
-              downloadBlob(blob, file.name);
+              await downloadBlob(blob, file.name);
             } catch (err) {
               showToast('Download failed');
             } finally {
@@ -2299,7 +2406,7 @@
               const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
               let blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
               blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
-              downloadBlob(blob, file.name);
+              await downloadBlob(blob, file.name);
             } catch (err) {
               showToast('Decryption failed');
             } finally {
@@ -2307,7 +2414,7 @@
               btn.textContent = 'Download';
             }
           } else {
-            triggerDirectDownload(fileUrl, file.name);
+            await triggerDirectDownload(fileUrl, file.name);
           }
         };
 
@@ -2340,7 +2447,7 @@
               zip.file(zipPath, blob);
             }
             const zipBlob = await zip.generateAsync({ type: 'blob' });
-            downloadBlob(zipBlob, `drop-${drop.code}-files.zip`);
+            await downloadBlob(zipBlob, `drop-${drop.code}-files.zip`);
             showToast('ZIP archive downloaded! 📦');
           } catch (err) {
             showToast('Failed to bundle ZIP');
@@ -3025,11 +3132,11 @@
     }
 
     if (btnInspectorDownload) {
-      btnInspectorDownload.addEventListener('click', () => {
+      btnInspectorDownload.addEventListener('click', async () => {
         if (activeInspectorBlob && activeInspectorFile) {
-          downloadBlob(activeInspectorBlob, activeInspectorFile.name);
+          await downloadBlob(activeInspectorBlob, activeInspectorFile.name);
         } else if (activeInspectorFile && activeInspectorFile.dropCode && activeInspectorFile.id) {
-          triggerDirectDownload(getApiUrl(`/api/file/${activeInspectorFile.dropCode}/${activeInspectorFile.id}?download=true`), activeInspectorFile.name);
+          await triggerDirectDownload(getApiUrl(`/api/file/${activeInspectorFile.dropCode}/${activeInspectorFile.id}?download=true`), activeInspectorFile.name);
         }
       });
     }
@@ -3317,7 +3424,7 @@
     const modalBytesText = document.getElementById('modal-download-bytes-text');
     const modalSpeedText = document.getElementById('modal-download-speed-text');
 
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '1.0.38';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.0.2';
     const footerVersionVal = document.getElementById('footer-version-val');
     if (footerVersionVal) footerVersionVal.textContent = CURRENT_VERSION;
     const infoCurrentVer = document.getElementById('info-current-ver');
@@ -3375,30 +3482,69 @@
       updateNotesText.textContent = info.releaseNotes || 'Bug fixes and performance improvements.';
       updateModal.classList.add('show');
 
+      const btnUpdateBrowser = document.getElementById('btn-update-browser');
+      if (btnUpdateBrowser) {
+        btnUpdateBrowser.onclick = () => {
+          const downloadUrl = getApiUrl(info.downloadUrl);
+          window.open(downloadUrl, '_system') || window.open(downloadUrl, '_blank');
+        };
+      }
+
       btnUpdateNow.onclick = async () => {
         const isNative = Boolean(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ApkInstaller);
         const downloadUrl = getApiUrl(info.downloadUrl);
 
         if (isNative) {
-          btnUpdateNow.disabled = true;
-          modalDownloadProgress.classList.remove('hidden');
           const ApkInstaller = window.Capacitor.Plugins.ApkInstaller;
 
-          const progressSub = await ApkInstaller.addListener('downloadProgress', (p) => {
-            modalProgressBar.style.width = p.percent + '%';
-            modalPercentBadge.textContent = p.percent + '%';
-            modalBytesText.textContent = `${formatBytes(p.loaded)} / ${formatBytes(p.total)}`;
-          });
+          // Check unknown app sources permission first on Android 8.0+
+          try {
+            if (typeof ApkInstaller.canRequestPackageInstalls === 'function') {
+              const perm = await ApkInstaller.canRequestPackageInstalls();
+              if (perm && perm.canInstall === false) {
+                showToast('⚠️ Please allow "Install unknown apps" for ATMR Drop in Settings, then tap Update again');
+                await ApkInstaller.openInstallPermissionSettings();
+                return;
+              }
+            }
+          } catch (e) {}
+
+          btnUpdateNow.disabled = true;
+          btnUpdateNow.textContent = 'Downloading...';
+          modalDownloadProgress.classList.remove('hidden');
+
+          let progressSub = null;
+          try {
+            progressSub = await ApkInstaller.addListener('downloadProgress', (p) => {
+              modalProgressBar.style.width = p.percent + '%';
+              modalPercentBadge.textContent = p.percent + '%';
+              modalBytesText.textContent = `${formatBytes(p.loaded)} / ${formatBytes(p.total)}`;
+            });
+          } catch (e) {}
 
           try {
+            showToast('Downloading update... 📦');
             await ApkInstaller.downloadAndInstall({ url: downloadUrl });
+            showToast('Launching package installer... 🚀');
           } catch (err) {
-            window.location.href = downloadUrl;
+            console.warn('In-app installer error:', err);
+            const errStr = (err && (err.message || err.error)) || String(err);
+            if (errStr.includes('PERMISSION_REQUIRED')) {
+              showToast('⚠️ Allow "Install unknown apps" in Settings, then tap Update again');
+            } else {
+              showToast('Installer error. Opening system browser download... 🌐');
+              window.open(downloadUrl, '_system') || window.open(downloadUrl, '_blank');
+            }
           } finally {
-            progressSub.remove();
+            if (progressSub && typeof progressSub.remove === 'function') {
+              progressSub.remove();
+            }
+            btnUpdateNow.disabled = false;
+            btnUpdateNow.textContent = 'Update Now';
           }
         } else {
-          window.location.href = downloadUrl;
+          // Web or desktop environment
+          window.open(downloadUrl, '_blank') || (window.location.href = downloadUrl);
         }
       };
     }

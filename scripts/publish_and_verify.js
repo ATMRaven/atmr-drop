@@ -6,7 +6,7 @@ const https = require('https');
 
 const rootDir = path.join(__dirname, '..');
 const apkPath = path.join(rootDir, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
-const version = '1.0.44';
+const version = '2.0.2';
 const uploadKey = 'atmr_drop_deploy_key_2026';
 
 async function main() {
@@ -33,10 +33,11 @@ async function main() {
   console.log(`📦 Reading APK: ${(apkBuffer.length / (1024 * 1024)).toFixed(2)} MB (${apkBuffer.length} bytes)`);
 
   const notes = encodeURIComponent(
-    '• Native Notification/Status Bar Restoration: Installed @capacitor/status-bar, configured fitsSystemWindows, solid #07080b bar, and light system icons to prevent app blending with notifications\n' +
-    '• Non-Overlaid System Insets: Set overlaysWebView=false and safe-area clearance so app header and content render strictly below the status bar\n' +
-    '• Fluid Vertical Touch Scrolling: Preserved 100% natural, smooth vertical touch drag gestures across Android APK and mobile browsers\n' +
-    '• Native Android System Share Sheet: Full OS share dialog integration (@capacitor/share) with seamless fallback'
+    '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n' +
+    '• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n' +
+    '• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt\n' +
+    '• Zero-KV Hash Drops: 100% serverless, zero database writes, infinite daily drops using self-contained compressed URL fragments\n' +
+    '• 24 MB Max Chunk Engine: Slashing database write operations by ~60%'
   );
 
   const uploadUrl = `https://drop.atmr.workers.dev/api/apk/upload?version=${version}&key=${uploadKey}&notes=${notes}`;

@@ -2,8 +2,11 @@ package com.atmr.drop;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -17,9 +20,58 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.List;
 
 @CapacitorPlugin(name = "ApkInstaller")
 public class ApkInstallerPlugin extends Plugin {
+
+    private static final String APK_FILE_NAME = "atmr-drop-update.apk";
+
+    @PluginMethod
+    public void canRequestPackageInstalls(PluginCall call) {
+        JSObject ret = new JSObject();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            boolean canInstall = getContext().getPackageManager().canRequestPackageInstalls();
+            ret.put("canInstall", canInstall);
+        } else {
+            ret.put("canInstall", true);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openInstallPermissionSettings(PluginCall call) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (getActivity() != null) {
+                    getActivity().startActivity(intent);
+                } else {
+                    getContext().startActivity(intent);
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (getActivity() != null) {
+                    getActivity().startActivity(fallback);
+                } else {
+                    getContext().startActivity(fallback);
+                }
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                call.resolve(ret);
+            } catch (Exception ex) {
+                call.reject("Could not open settings: " + ex.getMessage(), ex);
+            }
+        }
+    }
 
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
@@ -29,18 +81,41 @@ public class ApkInstallerPlugin extends Plugin {
             return;
         }
 
+        Context context = getContext();
+
+        // 1. Pre-check install permission on Android 8.0+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            boolean canInstall = context.getPackageManager().canRequestPackageInstalls();
+            if (!canInstall) {
+                // Open unknown sources setting for ATMR Drop
+                try {
+                    Intent settingsIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                    settingsIntent.setData(Uri.parse("package:" + context.getPackageName()));
+                    settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (getActivity() != null) {
+                        getActivity().startActivity(settingsIntent);
+                    } else {
+                        context.startActivity(settingsIntent);
+                    }
+                } catch (Exception ignored) {}
+
+                call.reject("PERMISSION_REQUIRED: Please enable 'Allow from this source' in Settings, then tap Update again.");
+                return;
+            }
+        }
+
+        // 2. Download APK in background thread
         new Thread(() -> {
             HttpURLConnection conn = null;
             InputStream is = null;
             FileOutputStream fos = null;
             try {
-                Context context = getContext();
                 URL url = new URL(downloadUrl);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("User-Agent", "atmr-drop-android-updater");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(true);
                 conn.connect();
 
@@ -52,11 +127,9 @@ public class ApkInstallerPlugin extends Plugin {
 
                 int fileLength = conn.getContentLength();
 
-                File cacheDir = context.getExternalCacheDir();
-                if (cacheDir == null) {
-                    cacheDir = context.getCacheDir();
-                }
-                File apkFile = new File(cacheDir, "atmr-drop-update.apk");
+                // ALWAYS use internal cache directory: immune to Android 11+ scoped storage isolation!
+                File cacheDir = context.getCacheDir();
+                File apkFile = new File(cacheDir, APK_FILE_NAME);
                 if (apkFile.exists()) {
                     apkFile.delete();
                 }
@@ -64,7 +137,7 @@ public class ApkInstallerPlugin extends Plugin {
                 is = conn.getInputStream();
                 fos = new FileOutputStream(apkFile);
 
-                byte[] buffer = new byte[8192];
+                byte[] buffer = new byte[16384];
                 long total = 0;
                 int count;
                 long lastProgressTime = 0;
@@ -78,7 +151,7 @@ public class ApkInstallerPlugin extends Plugin {
                         lastProgressTime = now;
                         int percent = (int) ((total * 100) / fileLength);
                         JSObject progressData = new JSObject();
-                        progressData.put("percent", percent);
+                        progressData.put("percent", Math.min(100, percent));
                         progressData.put("loaded", total);
                         progressData.put("total", fileLength);
                         notifyListeners("downloadProgress", progressData);
@@ -90,28 +163,9 @@ public class ApkInstallerPlugin extends Plugin {
                 is.close();
                 conn.disconnect();
 
-                // Trigger package installation via FileProvider
-                Uri apkUri;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    apkUri = FileProvider.getUriForFile(
-                        context,
-                        context.getPackageName() + ".fileprovider",
-                        apkFile
-                    );
-                } else {
-                    apkUri = Uri.fromFile(apkFile);
-                }
+                // 3. Launch Package Installer on UI thread
+                launchInstaller(context, apkFile, call);
 
-                Intent intent = new Intent(Intent.ACTION_VIEW);
-                intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
-
-                JSObject ret = new JSObject();
-                ret.put("success", true);
-                ret.put("path", apkFile.getAbsolutePath());
-                call.resolve(ret);
             } catch (Exception e) {
                 call.reject("Download and install failed: " + e.getMessage(), e);
             } finally {
@@ -125,36 +179,19 @@ public class ApkInstallerPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void installApk(PluginCall call) {
-        String base64Data = call.getString("base64");
+    public void installDownloadedApk(PluginCall call) {
+        Context context = getContext();
+        File apkFile = new File(context.getCacheDir(), APK_FILE_NAME);
+        if (!apkFile.exists() || apkFile.length() == 0) {
+            call.reject("No downloaded APK found in cache. Please download first.");
+            return;
+        }
 
+        launchInstaller(context, apkFile, call);
+    }
+
+    private void launchInstaller(Context context, File apkFile, PluginCall call) {
         try {
-            Context context = getContext();
-            File cacheDir = context.getExternalCacheDir();
-            if (cacheDir == null) {
-                cacheDir = context.getCacheDir();
-            }
-            File apkFile = new File(cacheDir, "atmr-drop-update.apk");
-
-            if (base64Data != null && !base64Data.isEmpty()) {
-                byte[] apkBytes = Base64.decode(base64Data, Base64.DEFAULT);
-                if (apkFile.exists()) {
-                    apkFile.delete();
-                }
-                FileOutputStream fos = new FileOutputStream(apkFile);
-                fos.write(apkBytes);
-                fos.flush();
-                fos.close();
-            } else {
-                call.reject("No APK base64 data provided");
-                return;
-            }
-
-            if (!apkFile.exists()) {
-                call.reject("APK file not found");
-                return;
-            }
-
             Uri apkUri;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 apkUri = FileProvider.getUriForFile(
@@ -170,11 +207,63 @@ public class ApkInstallerPlugin extends Plugin {
             intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
-            JSObject ret = new JSObject();
-            ret.put("success", true);
-            call.resolve(ret);
+            // Grant explicit URI read permission to all matching activities (crucial for Samsung/MIUI/AOSP)
+            List<ResolveInfo> resInfoList = context.getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            for (ResolveInfo resolveInfo : resInfoList) {
+                String packageName = resolveInfo.activityInfo.packageName;
+                context.grantUriPermission(packageName, apkUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+
+            // Execute on UI thread using Activity context to prevent BAL_BLOCK (Background Activity Launch restrictions)
+            if (getActivity() != null) {
+                getActivity().runOnUiThread(() -> {
+                    try {
+                        getActivity().startActivity(intent);
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        ret.put("path", apkFile.getAbsolutePath());
+                        call.resolve(ret);
+                    } catch (Exception e) {
+                        call.reject("Failed to launch package installer: " + e.getMessage(), e);
+                    }
+                });
+            } else {
+                context.startActivity(intent);
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("path", apkFile.getAbsolutePath());
+                call.resolve(ret);
+            }
+        } catch (Exception e) {
+            call.reject("Failed to prepare installation: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void installApk(PluginCall call) {
+        String base64Data = call.getString("base64");
+        try {
+            Context context = getContext();
+            File cacheDir = context.getCacheDir();
+            File apkFile = new File(cacheDir, APK_FILE_NAME);
+
+            if (base64Data != null && !base64Data.isEmpty()) {
+                byte[] apkBytes = Base64.decode(base64Data, Base64.DEFAULT);
+                if (apkFile.exists()) {
+                    apkFile.delete();
+                }
+                FileOutputStream fos = new FileOutputStream(apkFile);
+                fos.write(apkBytes);
+                fos.flush();
+                fos.close();
+            } else {
+                call.reject("No APK base64 data provided");
+                return;
+            }
+
+            launchInstaller(context, apkFile, call);
         } catch (Exception e) {
             call.reject("Install failed: " + e.getMessage(), e);
         }

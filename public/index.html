@@ -658,7 +658,7 @@
         <button type="button" id="tab-info-changelog" class="info-pill-btn" data-tab="changelog">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path></svg>
           <span>What's New</span>
-          <span class="changelog-badge-new">v2.0.0</span>
+          <span class="changelog-badge-new">v2.0.2</span>
         </button>
       </div>
 
@@ -752,6 +752,14 @@
                 <p>Automated Model Context Protocol (MCP) server and TypeScript SDK (<code>atmr-drop-client</code>) for agent workflows.</p>
               </div>
             </div>
+
+            <!-- Direct APK Download Link for Android -->
+            <div style="margin-top: 14px; text-align: center;">
+              <a href="/api/apk/latest" download="atmr-drop.apk" target="_blank" class="btn-ghost full-width" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 10px 14px; font-size: 0.85rem; border-color: rgba(56, 189, 248, 0.25);">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Download Android APK Directly (v2.0.2)</span>
+              </a>
+            </div>
           </div>
         </div>
 
@@ -760,7 +768,7 @@
           <div class="changelog-header-action-row">
             <div class="changelog-current-info">
               <span class="changelog-current-label">Installed:</span>
-              <span class="changelog-current-badge">v<span id="info-current-ver">1.0.38</span></span>
+              <span class="changelog-current-badge">v<span id="info-current-ver">2.0.2</span></span>
             </div>
             <button type="button" id="btn-manual-check-update" class="btn-primary sm btn-update-action-trigger">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
@@ -816,6 +824,10 @@
       <div class="update-actions-stack">
         <button type="button" id="btn-update-now" class="btn-primary full-width">
           Update Now
+        </button>
+        <button type="button" id="btn-update-browser" class="btn-ghost full-width" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          <span>Download via Browser</span>
         </button>
         <button type="button" id="btn-update-later" class="btn-ghost full-width">
           Later

@@ -424,11 +424,11 @@ export default {
           }
         } catch (e) {}
 
-        const APP_FALLBACK_VERSION = '2.0.0';
+        const APP_FALLBACK_VERSION = '2.0.2';
         const effectiveVersion = kvMeta?.version || ghTag || APP_FALLBACK_VERSION;
         let cleanNotes = kvMeta?.notes || ghNotes;
         if (!cleanNotes || cleanNotes.includes('The Daily Drop') || cleanNotes.includes('Published by') || cleanNotes.includes('Zero-list KV') || cleanNotes.includes('Status Bar')) {
-          cleanNotes = '• Zero-KV Hash Drops: 100% serverless, zero database writes, infinite daily drops using self-contained compressed URL fragments (#zdrop=...&k=...&p=...)\n• 24 MB Max Chunk Engine: Upgraded chunk upload architecture to 24MB chunks, slashing database writes by ~60%\n• Native Browser Gzip Streaming: Client-side CompressionStream and DecompressionStream automatically compress data before upload and unpack seamlessly on retrieval\n• Worst-Case Resilient Architecture: Deep multi-pass stress tested against corrupted payloads, edge boundaries, rate limits, and network dropouts';
+          cleanNotes = '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt';
         }
 
         const versionPayload = {
@@ -454,12 +454,12 @@ export default {
       } catch (e) {}
 
       const fallbackPayload = {
-        version: '2.0.0',
+        version: '2.0.2',
         downloadUrl: '/api/apk/latest',
         fallbackUrl: 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk',
         releasePage: 'https://github.com/ATMRaven/atmr-drop/releases/latest',
         mandatory: false,
-        releaseNotes: '• Zero-KV Hash Drops: 100% serverless, zero database writes, infinite daily drops using self-contained compressed URL fragments (#zdrop=...&k=...&p=...)\n• 24 MB Max Chunk Engine: Upgraded chunk upload architecture to 24MB chunks, slashing database writes by ~60%\n• Native Browser Gzip Streaming: Client-side CompressionStream and DecompressionStream automatically compress data before upload and unpack seamlessly on retrieval\n• Worst-Case Resilient Architecture: Deep multi-pass stress tested against corrupted payloads, edge boundaries, rate limits, and network dropouts',
+        releaseNotes: '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt',
       };
 
       cachedVersionMeta = {

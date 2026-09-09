@@ -1,11 +1,34 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.0.0';
+window.APP_VERSION = '2.0.2';
 
 window.APP_CHANGELOG = [
   {
+    version: '2.0.2',
+    date: 'Sep 9, 2026',
+    isLatest: true,
+    badge: 'PATCH',
+    highlights: [
+      'Native Android File Downloader Plugin: Built and registered FileDownloader native Capacitor plugin to handle binary blobs, encrypted downloads, and remote files inside the mobile app',
+      'Runtime Storage & Notification Permissions: App now actively checks and prompts for Android external storage (Android ≤ 12) and system download notification permissions (Android 13+)',
+      'Direct Saving to Device Downloads: Integrated MediaStore.Downloads for modern Android (API 29+) and public Downloads directory fallback with MediaScanner indexing',
+      'System Download Notifications: Integrated Android NotificationManager and DownloadManager with instant completion alerts and one-tap tap-to-open file intents'
+    ]
+  },
+  {
+    version: '2.0.1',
+    date: 'Sep 5, 2026',
+    badge: 'PATCH',
+    highlights: [
+      'Bulletproof In-App APK Updater: Added automatic "Install unknown apps" permission detection and prompt, internal cache storage immune to Android 11+ scoped storage isolation, explicit URI permissions, and main UI-thread activity execution',
+      'WebView DownloadListener: Integrated native DownloadListener in Android WebView so direct APK download links and attachments open cleanly in the system browser/downloader',
+      'Direct Browser Download Fallback: Added "Download via Browser" button directly inside the update modal and About App dialog',
+      'Zero-KV Hash Drops ("Self-Contained Fragment Drops"): 100% serverless, 0 database writes, infinite daily drops by storing compressed, encrypted payloads in the URL hash fragment',
+      '24 MB Max Chunk Engine: Upgraded chunk upload architecture to 24MB chunks, reducing database write operations by ~60%'
+    ]
+  },
+  {
     version: '2.0.0',
     date: 'Sep 5, 2026',
-    isLatest: true,
     badge: 'MAJOR',
     highlights: [
       'Zero-KV Hash Drops ("Self-Contained Fragment Drops"): 100% serverless, 0 database writes, infinite daily drops by storing compressed, encrypted payloads in the URL hash fragment (#zdrop=...&k=...&p=...)',
