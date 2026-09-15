@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
 
@@ -36,6 +37,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.net.URLConnection;
+import java.util.ArrayList;
+import java.util.List;
 
 @CapacitorPlugin(
     name = "FileDownloader",
@@ -52,6 +55,12 @@ import java.net.URLConnection;
             strings = {
                 Manifest.permission.POST_NOTIFICATIONS
             }
+        ),
+        @Permission(
+            alias = "microphone",
+            strings = {
+                Manifest.permission.RECORD_AUDIO
+            }
         )
     }
 )
@@ -61,28 +70,36 @@ public class FileDownloaderPlugin extends Plugin {
 
     @PluginMethod
     public void requestFilePermissions(PluginCall call) {
-        boolean needsStorage = Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 && getPermissionState("storage") != PermissionState.GRANTED;
-        boolean needsNotify = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("notifications") != PermissionState.GRANTED;
+        List<String> aliases = new ArrayList<>();
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            if (getPermissionState("storage") != PermissionState.GRANTED) {
+                aliases.add("storage");
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (getPermissionState("notifications") != PermissionState.GRANTED) {
+                aliases.add("notifications");
+            }
+        }
 
-        if (needsStorage) {
-            requestPermissionForAlias("storage", call, "permissionResultCallback");
-        } else if (needsNotify) {
-            requestPermissionForAlias("notifications", call, "permissionResultCallback");
-        } else {
+        if (aliases.isEmpty()) {
             JSObject ret = new JSObject();
             ret.put("granted", true);
             call.resolve(ret);
+            return;
         }
+
+        requestPermissionForAliases(aliases.toArray(new String[0]), call, "permissionResultCallback");
     }
 
     @PermissionCallback
     private void permissionResultCallback(PluginCall call) {
         JSObject ret = new JSObject();
-        boolean granted = true;
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-            granted = getPermissionState("storage") == PermissionState.GRANTED;
-        }
-        ret.put("granted", granted);
+        boolean storageGranted = Build.VERSION.SDK_INT > Build.VERSION_CODES.Q || getPermissionState("storage") == PermissionState.GRANTED;
+        boolean notifyGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || getPermissionState("notifications") == PermissionState.GRANTED;
+        ret.put("granted", storageGranted);
+        ret.put("storage", storageGranted);
+        ret.put("notifications", notifyGranted);
         call.resolve(ret);
     }
 
@@ -90,7 +107,7 @@ public class FileDownloaderPlugin extends Plugin {
     public void checkFilePermissions(PluginCall call) {
         JSObject ret = new JSObject();
         boolean hasStorage = true;
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
             hasStorage = getPermissionState("storage") == PermissionState.GRANTED;
         }
         boolean hasNotify = true;
@@ -104,6 +121,21 @@ public class FileDownloaderPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not open settings: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void saveFile(PluginCall call) {
         String base64Data = call.getString("data");
         if (base64Data == null || base64Data.trim().isEmpty()) {
@@ -111,8 +143,8 @@ public class FileDownloaderPlugin extends Plugin {
             return;
         }
 
-        // On Android <= 12, ask for storage permission if not yet granted
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 && getPermissionState("storage") != PermissionState.GRANTED) {
+        // On Android <= 10, ask for storage permission if not yet granted
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && getPermissionState("storage") != PermissionState.GRANTED) {
             requestPermissionForAlias("storage", call, "saveFileCallback");
             return;
         }
@@ -122,11 +154,9 @@ public class FileDownloaderPlugin extends Plugin {
 
     @PermissionCallback
     private void saveFileCallback(PluginCall call) {
-        if (getPermissionState("storage") == PermissionState.GRANTED || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            doSaveFile(call);
-        } else {
-            call.reject("PERMISSION_DENIED: Storage permission is required to save downloads.");
-        }
+        // Proceed with saving even if storage permission wasn't explicitly granted;
+        // MediaStore or internal external files fallback will handle it without crashing.
+        doSaveFile(call);
     }
 
     private void doSaveFile(PluginCall call) {
@@ -188,34 +218,60 @@ public class FileDownloaderPlugin extends Plugin {
                 }
 
                 if (fileUri == null) {
-                    File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                    if (!downloadDir.exists()) {
-                        downloadDir.mkdirs();
-                    }
+                    try {
+                        File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                        if (!downloadDir.exists()) {
+                            downloadDir.mkdirs();
+                        }
 
-                    File targetFile = getUniqueFile(downloadDir, filename);
-                    try (FileOutputStream fos = new FileOutputStream(targetFile)) {
-                        fos.write(bytes);
-                        fos.flush();
-                    }
+                        File targetFile = getUniqueFile(downloadDir, filename);
+                        try (FileOutputStream fos = new FileOutputStream(targetFile)) {
+                            fos.write(bytes);
+                            fos.flush();
+                        }
 
-                    savedPath = targetFile.getAbsolutePath();
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        try {
-                            fileUri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", targetFile);
-                        } catch (Exception ex) {
+                        savedPath = targetFile.getAbsolutePath();
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            try {
+                                fileUri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", targetFile);
+                            } catch (Exception ex) {
+                                fileUri = Uri.fromFile(targetFile);
+                            }
+                        } else {
                             fileUri = Uri.fromFile(targetFile);
                         }
-                    } else {
-                        fileUri = Uri.fromFile(targetFile);
-                    }
 
-                    MediaScannerConnection.scanFile(
-                        context,
-                        new String[]{targetFile.getAbsolutePath()},
-                        new String[]{mimeType},
-                        null
-                    );
+                        MediaScannerConnection.scanFile(
+                            context,
+                            new String[]{targetFile.getAbsolutePath()},
+                            new String[]{mimeType},
+                            null
+                        );
+                    } catch (Exception pubEx) {
+                        // Resilient fallback to app-specific external files directory (never fails with EACCES)
+                        File appDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                        if (appDir == null) {
+                            appDir = context.getFilesDir();
+                        }
+                        if (!appDir.exists()) {
+                            appDir.mkdirs();
+                        }
+                        File fallbackFile = getUniqueFile(appDir, filename);
+                        try (FileOutputStream fos = new FileOutputStream(fallbackFile)) {
+                            fos.write(bytes);
+                            fos.flush();
+                        }
+                        savedPath = fallbackFile.getAbsolutePath();
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            try {
+                                fileUri = FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", fallbackFile);
+                            } catch (Exception ex) {
+                                fileUri = Uri.fromFile(fallbackFile);
+                            }
+                        } else {
+                            fileUri = Uri.fromFile(fallbackFile);
+                        }
+                    }
                 }
 
                 final Uri finalUri = fileUri;
@@ -249,8 +305,8 @@ public class FileDownloaderPlugin extends Plugin {
             return;
         }
 
-        // Check storage permission on Android <= 12
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 && getPermissionState("storage") != PermissionState.GRANTED) {
+        // Check storage permission on Android <= 10 (SDK <= 29)
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q && getPermissionState("storage") != PermissionState.GRANTED) {
             requestPermissionForAlias("storage", call, "downloadUrlCallback");
             return;
         }
@@ -260,11 +316,8 @@ public class FileDownloaderPlugin extends Plugin {
 
     @PermissionCallback
     private void downloadUrlCallback(PluginCall call) {
-        if (getPermissionState("storage") == PermissionState.GRANTED || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            doDownloadUrl(call);
-        } else {
-            call.reject("PERMISSION_DENIED: Storage permission is required to download files.");
-        }
+        // Proceed with downloadUrl even if storage permission wasn't explicitly granted
+        doDownloadUrl(call);
     }
 
     private void doDownloadUrl(PluginCall call) {

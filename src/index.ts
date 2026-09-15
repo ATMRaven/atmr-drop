@@ -424,11 +424,11 @@ export default {
           }
         } catch (e) {}
 
-        const APP_FALLBACK_VERSION = '2.0.2';
+        const APP_FALLBACK_VERSION = '2.0.40';
         const effectiveVersion = kvMeta?.version || ghTag || APP_FALLBACK_VERSION;
         let cleanNotes = kvMeta?.notes || ghNotes;
         if (!cleanNotes || cleanNotes.includes('The Daily Drop') || cleanNotes.includes('Published by') || cleanNotes.includes('Zero-list KV') || cleanNotes.includes('Status Bar')) {
-          cleanNotes = '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt';
+          cleanNotes = '• Direct Mobile APK Download: Instant Android APK downloads directly from the web app header and banner\n• Voice Audio Recorder: Record microphone voice notes with animated waveform and one-tap drop attachment\n• Hardened Storage Permissions: Multi-permission runtime checks, indestructible app-specific download storage fallback, and settings link';
         }
 
         const versionPayload = {
@@ -454,12 +454,12 @@ export default {
       } catch (e) {}
 
       const fallbackPayload = {
-        version: '2.0.2',
+        version: '2.0.40',
         downloadUrl: '/api/apk/latest',
         fallbackUrl: 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk',
         releasePage: 'https://github.com/ATMRaven/atmr-drop/releases/latest',
         mandatory: false,
-        releaseNotes: '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt',
+        releaseNotes: '• Direct Mobile APK Download: Instant Android APK downloads directly from the web app header and banner\n• Voice Audio Recorder: Record microphone voice notes with animated waveform and one-tap drop attachment\n• Hardened Storage Permissions: Multi-permission runtime checks, indestructible app-specific download storage fallback, and settings link',
       };
 
       cachedVersionMeta = {

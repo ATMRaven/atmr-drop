@@ -1,11 +1,23 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.0.2';
+window.APP_VERSION = '2.0.40';
 
 window.APP_CHANGELOG = [
   {
+    version: '2.0.40',
+    date: 'Sep 15, 2026',
+    isLatest: true,
+    badge: 'FEATURE',
+    highlights: [
+      'Direct Mobile APK Download: Prominent web app header download button and mobile banner delivering instant Android APK downloads without confusing PWA install hurdles',
+      'Voice Audio Recorder & Instant Drop: Record microphone voice notes directly in the browser/app with animated live waveform, timer, audio preview player, and one-tap drop attachment',
+      'Hardened Android Storage & Download Permissions: Dynamic multi-permission prompts across Android 10-14+, automatic app-specific fallback storage immune to scoped storage errors, and direct open-settings link',
+      'Native Android Audio Permissions: Configured native Android RECORD_AUDIO permissions and hardware microphone features for seamless in-app audio recording'
+    ]
+  },
+  {
     version: '2.0.2',
     date: 'Sep 9, 2026',
-    isLatest: true,
+    isLatest: false,
     badge: 'PATCH',
     highlights: [
       'Native Android File Downloader Plugin: Built and registered FileDownloader native Capacitor plugin to handle binary blobs, encrypted downloads, and remote files inside the mobile app',

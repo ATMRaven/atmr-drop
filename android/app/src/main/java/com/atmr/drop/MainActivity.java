@@ -30,6 +30,17 @@ public class MainActivity extends BridgeActivity {
                 getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                     try {
                         if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                            if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P) {
+                                if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                    requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1001);
+                                }
+                            }
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 1002);
+                                }
+                            }
+
                             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                             if (dm != null) {
                                 String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);

@@ -120,7 +120,7 @@
     const FileDownloader = window.Capacitor?.Plugins?.FileDownloader;
     if (FileDownloader) {
       try {
-        // Proactively request Android permissions so user sees the native permission dialog
+        // Proactively request Android permissions
         try {
           if (typeof FileDownloader.requestFilePermissions === 'function') {
             await FileDownloader.requestFilePermissions();
@@ -142,16 +142,22 @@
         showToast(`Saved "${safeFilename}" to Downloads! 📥`);
         return result;
       } catch (nativeErr) {
-        console.warn('Native FileDownloader save failed:', nativeErr);
+        console.warn('Native FileDownloader save failed, proceeding with browser download fallback:', nativeErr);
         const errStr = (nativeErr && (nativeErr.message || nativeErr.error)) || String(nativeErr);
         if (errStr.includes('Storage permission') || errStr.includes('PERMISSION_DENIED') || errStr.includes('denied')) {
-          showToast('⚠️ Storage permission required to download files');
-          return;
+          if (typeof FileDownloader.openAppSettings === 'function') {
+            showToast('⚠️ Storage permission needed. Tap here to open Settings.', 5000, () => {
+              FileDownloader.openAppSettings().catch(() => {});
+            });
+          } else {
+            showToast('⚠️ Storage permission required. Falling back to browser...');
+          }
         }
+        // Seamlessly continue to browser download fallback below!
       }
     }
 
-    // 2. Browser standard download fallback
+    // 2. Browser standard download fallback (works inside mobile web & WebView)
     try {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -160,9 +166,22 @@
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      playChime('copy');
+      showToast(`Downloading "${safeFilename}"... 📥`);
     } catch (e) {
       console.error('Browser download failed:', e);
+      // 3. Last-resort Capacitor native share sheet fallback
+      if (window.Capacitor?.Plugins?.Share) {
+        try {
+          await window.Capacitor.Plugins.Share.share({
+            title: safeFilename,
+            text: `Download file: ${safeFilename}`,
+            dialogTitle: `Save or share ${safeFilename}`
+          });
+          return;
+        } catch (sErr) {}
+      }
       showToast('Download failed');
     }
   }
@@ -195,13 +214,7 @@
         showToast(`Downloading "${safeFilename}" to Downloads... 📥`);
         return result;
       } catch (nativeErr) {
-        console.warn('Native downloadUrl error, trying fetch fallback:', nativeErr);
-        const errStr = (nativeErr && (nativeErr.message || nativeErr.error)) || String(nativeErr);
-        if (errStr.includes('Storage permission') || errStr.includes('PERMISSION_DENIED') || errStr.includes('denied')) {
-          showToast('⚠️ Storage permission required to download files');
-          return;
-        }
-
+        console.warn('Native downloadUrl error, trying fetch blob fallback:', nativeErr);
         // Fallback: fetch blob and save via downloadBlob
         try {
           const resp = await fetch(fullUrl);
@@ -613,6 +626,26 @@
   const btnCameraSnap = document.getElementById('btn-camera-snap');
   let cameraStream = null;
 
+  // Audio Recorder Modal elements
+  const btnRecordAudio = document.getElementById('btn-record-audio');
+  const audioRecorderModal = document.getElementById('audio-recorder-modal');
+  const btnAudioClose = document.getElementById('btn-audio-close');
+  const audioWaveformBars = document.getElementById('audio-waveform-bars');
+  const audioRecordingPulse = document.getElementById('audio-recording-pulse');
+  const audioTimerText = document.getElementById('audio-timer-text');
+  const audioStatusHint = document.getElementById('audio-status-hint');
+  const audioPreviewContainer = document.getElementById('audio-preview-container');
+  const audioPlayerPreview = document.getElementById('audio-player-preview');
+  const audioIdleControls = document.getElementById('audio-idle-controls');
+  const audioRecordingControls = document.getElementById('audio-recording-controls');
+  const audioReviewControls = document.getElementById('audio-review-controls');
+  const btnAudioStart = document.getElementById('btn-audio-start');
+  const btnAudioPause = document.getElementById('btn-audio-pause');
+  const btnAudioPauseLabel = document.getElementById('btn-audio-pause-label');
+  const btnAudioStop = document.getElementById('btn-audio-stop');
+  const btnAudioRetake = document.getElementById('btn-audio-retake');
+  const btnAudioAttach = document.getElementById('btn-audio-attach');
+
   // --- INITIALIZATION ---
   function init() {
     setupTabs();
@@ -621,6 +654,7 @@
     setupDropzone();
     setupAdvancedOptions();
     setupCamera();
+    setupAudioRecorder();
     setupQrScanner();
     setupVaultHistory();
     setupFileInspector();
@@ -1201,14 +1235,15 @@
       const fname = (f.name || '').toLowerCase();
       const ftype = (f.type || '').toLowerCase();
       const isVideo = ftype.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => fname.endsWith('.' + ext));
+      const isAudio = ftype.startsWith('audio/') || ['mp3', 'm4a', 'wav', 'ogg', 'aac', 'flac', 'opus'].some(ext => fname.endsWith('.' + ext));
       const isImage = ftype.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].some(ext => fname.endsWith('.' + ext));
       const isPdf = fname.endsWith('.pdf');
       const isZip = ['zip', 'rar', '7z', 'tar', 'gz'].some(ext => fname.endsWith('.' + ext));
       const isCode = ['js', 'ts', 'jsx', 'tsx', 'html', 'css', 'json', 'py', 'go', 'rs', 'c', 'cpp', 'sh'].some(ext => fname.endsWith('.' + ext));
       const isDir = Boolean(f.path && f.path.includes('/'));
 
-      let glyph = isDir ? '📁' : (isZip ? '📦' : (isPdf ? '📕' : (isCode ? '⚡' : (isVideo ? '🎬' : '📄'))));
-      let glyphColor = isZip ? '#fbbf24' : (isPdf ? '#f87171' : (isCode ? '#38bdf8' : (isVideo ? '#c084fc' : '#94a3b8')));
+      let glyph = isDir ? '📁' : (isZip ? '📦' : (isPdf ? '📕' : (isCode ? '⚡' : (isAudio ? '🎙️' : (isVideo ? '🎬' : '📄')))));
+      let glyphColor = isZip ? '#fbbf24' : (isPdf ? '#f87171' : (isCode ? '#38bdf8' : (isAudio ? '#38bdf8' : (isVideo ? '#c084fc' : '#94a3b8'))));
 
       if (isImage && f.fileHandle) {
         let thumbUrl = '';
@@ -3215,6 +3250,243 @@
     }, 'image/jpeg', 0.9);
   }
 
+  // --- VOICE AUDIO RECORDER ENGINE ---
+  let audioStream = null;
+  let mediaRecorder = null;
+  let recordedAudioChunks = [];
+  let recordedAudioBlob = null;
+  let audioTimerInterval = null;
+  let audioSecondsElapsed = 0;
+  let isAudioPaused = false;
+
+  function setupAudioRecorder() {
+    if (!btnRecordAudio || !audioRecorderModal) return;
+
+    btnRecordAudio.addEventListener('click', openAudioRecorder);
+    if (btnAudioClose) btnAudioClose.addEventListener('click', closeAudioRecorder);
+    const overlay = document.getElementById('audio-recorder-overlay');
+    if (overlay) overlay.addEventListener('click', closeAudioRecorder);
+
+    if (btnAudioStart) btnAudioStart.addEventListener('click', startAudioRecording);
+    if (btnAudioPause) btnAudioPause.addEventListener('click', toggleAudioPause);
+    if (btnAudioStop) btnAudioStop.addEventListener('click', stopAudioRecording);
+    if (btnAudioRetake) btnAudioRetake.addEventListener('click', retakeAudioRecording);
+    if (btnAudioAttach) btnAudioAttach.addEventListener('click', attachAudioRecording);
+  }
+
+  function resetAudioRecorderUI() {
+    if (audioWaveformBars) {
+      audioWaveformBars.className = 'waveform-bars-wrapper idle';
+    }
+    if (audioRecordingPulse) audioRecordingPulse.classList.add('hidden');
+    if (audioTimerText) audioTimerText.textContent = '00:00';
+    if (audioStatusHint) audioStatusHint.textContent = 'Tap Start to record high-clarity voice note';
+
+    if (audioIdleControls) audioIdleControls.classList.remove('hidden');
+    if (audioRecordingControls) audioRecordingControls.classList.add('hidden');
+    if (audioReviewControls) audioReviewControls.classList.add('hidden');
+    if (audioPreviewContainer) audioPreviewContainer.classList.add('hidden');
+
+    if (audioPlayerPreview) {
+      audioPlayerPreview.pause();
+      audioPlayerPreview.removeAttribute('src');
+      audioPlayerPreview.load();
+    }
+
+    if (audioTimerInterval) {
+      clearInterval(audioTimerInterval);
+      audioTimerInterval = null;
+    }
+    audioSecondsElapsed = 0;
+    isAudioPaused = false;
+    recordedAudioChunks = [];
+    recordedAudioBlob = null;
+  }
+
+  function openAudioRecorder() {
+    resetAudioRecorderUI();
+    audioRecorderModal.classList.add('show');
+    audioRecorderModal.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeAudioRecorder() {
+    stopMediaStream();
+    resetAudioRecorderUI();
+    audioRecorderModal.classList.remove('show');
+    audioRecorderModal.setAttribute('aria-hidden', 'true');
+  }
+
+  function stopMediaStream() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      try { mediaRecorder.stop(); } catch (e) {}
+    }
+    if (audioStream) {
+      audioStream.getTracks().forEach(track => {
+        try { track.stop(); } catch (e) {}
+      });
+      audioStream = null;
+    }
+  }
+
+  async function startAudioRecording() {
+    try {
+      // Proactively request permissions if on native Android
+      const FileDownloader = window.Capacitor?.Plugins?.FileDownloader;
+      if (FileDownloader && typeof FileDownloader.requestPermissionForAlias === 'function') {
+        try {
+          await FileDownloader.requestPermissionForAlias({ alias: 'microphone' });
+        } catch (e) {}
+      }
+
+      audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+    } catch (err) {
+      console.error('Microphone access failed:', err);
+      showToast('⚠️ Microphone permission required to record audio');
+      return;
+    }
+
+    recordedAudioChunks = [];
+    let options = {};
+    if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported) {
+      if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+        options = { mimeType: 'audio/webm;codecs=opus' };
+      } else if (MediaRecorder.isTypeSupported('audio/webm')) {
+        options = { mimeType: 'audio/webm' };
+      } else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
+        options = { mimeType: 'audio/ogg;codecs=opus' };
+      } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+        options = { mimeType: 'audio/mp4' };
+      }
+    }
+
+    try {
+      mediaRecorder = new MediaRecorder(audioStream, options);
+    } catch (e) {
+      mediaRecorder = new MediaRecorder(audioStream);
+    }
+
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        recordedAudioChunks.push(event.data);
+      }
+    };
+
+    mediaRecorder.onstop = () => {
+      const mime = mediaRecorder.mimeType || 'audio/webm';
+      recordedAudioBlob = new Blob(recordedAudioChunks, { type: mime });
+      if (audioPlayerPreview && recordedAudioBlob) {
+        const audioUrl = URL.createObjectURL(recordedAudioBlob);
+        audioPlayerPreview.src = audioUrl;
+        audioPreviewContainer.classList.remove('hidden');
+      }
+    };
+
+    mediaRecorder.start(250); // collect in 250ms chunks
+
+    // Update UI to active Recording
+    if (audioIdleControls) audioIdleControls.classList.add('hidden');
+    if (audioRecordingControls) audioRecordingControls.classList.remove('hidden');
+    if (audioReviewControls) audioReviewControls.classList.add('hidden');
+    if (audioWaveformBars) {
+      audioWaveformBars.className = 'waveform-bars-wrapper recording';
+    }
+    if (audioRecordingPulse) audioRecordingPulse.classList.remove('hidden');
+    if (audioStatusHint) audioStatusHint.textContent = 'Recording microphone audio...';
+
+    audioSecondsElapsed = 0;
+    isAudioPaused = false;
+    updateAudioTimerDisplay();
+    audioTimerInterval = setInterval(() => {
+      if (!isAudioPaused) {
+        audioSecondsElapsed++;
+        updateAudioTimerDisplay();
+      }
+    }, 1000);
+  }
+
+  function toggleAudioPause() {
+    if (!mediaRecorder) return;
+    if (mediaRecorder.state === 'recording') {
+      mediaRecorder.pause();
+      isAudioPaused = true;
+      if (btnAudioPauseLabel) btnAudioPauseLabel.textContent = 'Resume';
+      if (audioWaveformBars) audioWaveformBars.className = 'waveform-bars-wrapper idle';
+      if (audioStatusHint) audioStatusHint.textContent = 'Recording paused';
+    } else if (mediaRecorder.state === 'paused') {
+      mediaRecorder.resume();
+      isAudioPaused = false;
+      if (btnAudioPauseLabel) btnAudioPauseLabel.textContent = 'Pause';
+      if (audioWaveformBars) audioWaveformBars.className = 'waveform-bars-wrapper recording';
+      if (audioStatusHint) audioStatusHint.textContent = 'Recording microphone audio...';
+    }
+  }
+
+  function stopAudioRecording() {
+    if (audioTimerInterval) {
+      clearInterval(audioTimerInterval);
+      audioTimerInterval = null;
+    }
+
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+
+    if (audioStream) {
+      audioStream.getTracks().forEach(t => {
+        try { t.stop(); } catch (e) {}
+      });
+      audioStream = null;
+    }
+
+    if (audioWaveformBars) audioWaveformBars.className = 'waveform-bars-wrapper idle';
+    if (audioRecordingPulse) audioRecordingPulse.classList.add('hidden');
+    if (audioRecordingControls) audioRecordingControls.classList.add('hidden');
+    if (audioReviewControls) audioReviewControls.classList.remove('hidden');
+    if (audioStatusHint) audioStatusHint.textContent = 'Preview recorded audio or attach to drop';
+  }
+
+  function retakeAudioRecording() {
+    resetAudioRecorderUI();
+    startAudioRecording();
+  }
+
+  function attachAudioRecording() {
+    if (!recordedAudioBlob || recordedAudioBlob.size === 0) {
+      showToast('No audio recorded');
+      return;
+    }
+
+    const mime = recordedAudioBlob.type || 'audio/webm';
+    let ext = 'webm';
+    if (mime.includes('ogg')) ext = 'ogg';
+    else if (mime.includes('mp4') || mime.includes('m4a')) ext = 'm4a';
+    else if (mime.includes('wav')) ext = 'wav';
+
+    const now = new Date();
+    const timestamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+    const fileName = `voice_note_${timestamp}.${ext}`;
+
+    const audioFile = new File([recordedAudioBlob], fileName, { type: mime });
+    handleFiles([audioFile]);
+
+    playChime('copy');
+    showToast(`Voice note "${fileName}" added to drop! 🎙️`);
+    closeAudioRecorder();
+  }
+
+  function updateAudioTimerDisplay() {
+    if (!audioTimerText) return;
+    const mins = Math.floor(audioSecondsElapsed / 60);
+    const secs = audioSecondsElapsed % 60;
+    audioTimerText.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
   // --- UNIVERSAL FILE & IMAGE INSPECTOR ENGINE ---
   let activeInspectorObjectUrl = null;
   let activeInspectorText = null;
@@ -3517,18 +3789,43 @@
 
   // --- MOBILE BANNER & UPDATER ---
   function setupMobileAppBanner() {
-    if (!mobileAppBanner) return;
-    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const btnHeaderApk = document.getElementById('btn-header-apk');
+    const infoApkVer = document.getElementById('info-apk-version');
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.0.40';
+    if (infoApkVer) infoApkVer.textContent = 'v' + CURRENT_VERSION;
+
     const isNativeCapacitor = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-    if (isMobile && !isNativeCapacitor && !sessionStorage.getItem('dismissed_banner')) {
-      mobileAppBanner.classList.remove('hidden');
+
+    if (isNativeCapacitor) {
+      if (mobileAppBanner) mobileAppBanner.classList.add('hidden');
+      if (btnHeaderApk) btnHeaderApk.classList.add('hidden');
+      return;
     }
-    if (btnDismissAppBanner) {
-      btnDismissAppBanner.addEventListener('click', () => {
-        mobileAppBanner.classList.add('hidden');
-        sessionStorage.setItem('dismissed_banner', 'true');
-      });
+
+    // On web browsers (desktop and mobile web):
+    if (btnHeaderApk) btnHeaderApk.classList.remove('hidden');
+
+    if (mobileAppBanner) {
+      if (!sessionStorage.getItem('dismissed_banner')) {
+        mobileAppBanner.classList.remove('hidden');
+      }
+      if (btnDismissAppBanner) {
+        btnDismissAppBanner.addEventListener('click', () => {
+          mobileAppBanner.classList.add('hidden');
+          sessionStorage.setItem('dismissed_banner', 'true');
+        });
+      }
     }
+
+    // Intercept PWA prompt on Android browsers: prevent confusing PWA install in favor of direct native APK download
+    window.addEventListener('beforeinstallprompt', (e) => {
+      if (/Android/i.test(navigator.userAgent)) {
+        e.preventDefault();
+        if (mobileAppBanner && !sessionStorage.getItem('dismissed_banner')) {
+          mobileAppBanner.classList.remove('hidden');
+        }
+      }
+    });
   }
 
   function setupInAppUpdater() {
