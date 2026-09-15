@@ -211,7 +211,7 @@ function checkPickupStatus(code: string, drop: DropMetadata): { pickedUp: boolea
 const signalWriteCounts = new Map<string, number>();
 function canWriteSignal(mailboxKey: string): boolean {
   const count = signalWriteCounts.get(mailboxKey) || 0;
-  return count < 5; // Allow max 5 writes per room mailbox
+  return count < 8; // Allow max 8 writes per room mailbox
 }
 
 function recordSignalWrite(mailboxKey: string) {
@@ -862,6 +862,24 @@ async function handleGetDrop(code: string, isPeek: boolean, request: Request, en
 
     const drop: DropMetadata = JSON.parse(raw);
     const now = Date.now();
+
+    // If drop was already burned, block subsequent receiver retrievals
+    if (drop.burned) {
+      if (!isPeek) {
+        return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
+      }
+      return jsonResponse({
+        success: true,
+        drop: {
+          ...drop,
+          pickedUp: true,
+          pickedUpAt: drop.pickedUpAt || now,
+          retrievedCount: Math.max(1, drop.retrievedCount || 1),
+          remainingSeconds: 0,
+        },
+      });
+    }
+
     const remainingSeconds = Math.max(0, Math.floor((drop.expiresAt - now) / 1000));
 
     if (remainingSeconds <= 0) {
@@ -887,15 +905,19 @@ async function handleGetDrop(code: string, isPeek: boolean, request: Request, en
       if (drop.burnAfterRead) {
         drop.retrievedCount = (drop.retrievedCount || 0) + 1;
         drop.pickedUpAt = drop.pickedUpAt || now;
+        drop.burned = true;
+        drop.burnAt = now + 120000;
         recordEphemeralPickup(code, now);
         // Record pickup marker for 120 seconds so sender receives pickup confirmation
         trackQuota('write');
         await env.ATMR_DROP_KV.put(`pickup:${code}`, JSON.stringify({ pickedUp: true, pickedUpAt: now }), {
           expirationTtl: 120,
         });
-        // Immediately delete drop PIN metadata from KV so no subsequent sessions can retrieve it
-        trackQuota('delete');
-        await env.ATMR_DROP_KV.delete(`drop:${code}`);
+        // Keep drop metadata in KV with 120s TTL so receiver can download its files, then auto-purged
+        trackQuota('write');
+        await env.ATMR_DROP_KV.put(`drop:${code}`, JSON.stringify(drop), {
+          expirationTtl: 120,
+        });
       } else {
         // ZERO-WRITE EPHEMERAL PICKUP PROTOCOL:
         // Record pickup in memory rather than triggering a KV write!
@@ -1156,16 +1178,16 @@ async function handleDeleteDrop(code: string, env: Env): Promise<Response> {
     if (raw) {
       const drop: DropMetadata = JSON.parse(raw);
       for (const file of drop.files) {
-        const count = file.chunkCount || 1;
-        for (let i = 0; i < count; i++) {
-          trackQuota('delete');
-          await env.ATMR_DROP_KV.delete(`file:${code}:${file.id}:chunk:${i}`);
+        if (!file.inlineDataBase64) {
+          const count = file.chunkCount || 1;
+          for (let i = 0; i < count; i++) {
+            trackQuota('delete');
+            await env.ATMR_DROP_KV.delete(`file:${code}:${file.id}:chunk:${i}`);
+          }
         }
-        trackQuota('delete');
-        await env.ATMR_DROP_KV.delete(`file:${code}:${file.id}`);
       }
     }
-    trackQuota('delete', 4);
+    trackQuota('delete', 2);
     await env.ATMR_DROP_KV.delete(`drop:${code}`);
     await env.ATMR_DROP_KV.delete(`pickup:${code}`);
 

@@ -20,6 +20,8 @@ export interface DropMetadata {
   retrievedCount: number;
   pickedUp?: boolean;
   pickedUpAt?: number;
+  burned?: boolean;
+  burnAt?: number;
   text?: string;
   textType?: string;
   isEncrypted?: boolean; // Zero-knowledge E2EE flag

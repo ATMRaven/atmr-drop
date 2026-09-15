@@ -9,7 +9,7 @@ const http = require('http');
 const https = require('https');
 
 const DEFAULT_BASE_URL = 'https://drop.atmr.workers.dev';
-const CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB per chunk
+const CHUNK_SIZE = 24 * 1024 * 1024; // 24 MB per chunk (Cloudflare KV limit is 25 MB)
 
 class AtmrDropClient {
   constructor(options = {}) {

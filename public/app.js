@@ -66,6 +66,18 @@
     }
   }
 
+  function uint8ArrayToBase64(bytes) {
+    if (!bytes) return '';
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const len = u8.byteLength;
+    const chunkSize = 0x8000; // 32KB chunks completely prevent call stack overflow
+    let binary = '';
+    for (let i = 0; i < len; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, u8.subarray(i, Math.min(len, i + chunkSize)));
+    }
+    return btoa(binary);
+  }
+
   function fileToBase64(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -325,7 +337,7 @@
     },
     async exportKeyB64(key) {
       const raw = await crypto.subtle.exportKey('raw', key);
-      return btoa(String.fromCharCode(...new Uint8Array(raw)))
+      return uint8ArrayToBase64(new Uint8Array(raw))
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     },
     async importKeyB64(b64) {
@@ -369,7 +381,7 @@
       const encoder = new TextEncoder();
       const encoded = encoder.encode(text);
       const encrypted = await this.encryptBytes(encoded, key);
-      return btoa(String.fromCharCode(...encrypted));
+      return uint8ArrayToBase64(encrypted);
     },
     async decryptText(b64, key) {
       const binary = atob(b64);
@@ -400,9 +412,7 @@
       flagged[0] = isGzipped ? 0x01 : 0x00;
       flagged.set(payloadBytes, 1);
       const encrypted = await this.encryptBytes(flagged, key);
-      let binary = '';
-      for (let i = 0; i < encrypted.length; i++) binary += String.fromCharCode(encrypted[i]);
-      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      return uint8ArrayToBase64(encrypted).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     },
     async unpackAndDecryptZeroDb(b64url, key) {
       let base64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
@@ -1376,6 +1386,7 @@
             burnAfterRead: false,
             isEncrypted: true,
             isZeroDb: true,
+            zdropB64: payloadB64,
             e2eeKeyB64,
             direction: 'sent',
             title: text ? text.slice(0, 40) : `${stagedFiles.length} file(s)`,
@@ -1413,7 +1424,7 @@
               if (isEncrypted && e2eeKey) {
                 const buffer = await fileToUpload.arrayBuffer();
                 const encrypted = await CryptoEngine.encryptBytes(buffer, e2eeKey);
-                inlineDataBase64 = btoa(String.fromCharCode(...new Uint8Array(encrypted)));
+                inlineDataBase64 = uint8ArrayToBase64(encrypted);
               } else {
                 inlineDataBase64 = await fileToBase64(fileToUpload);
               }
@@ -1532,17 +1543,18 @@
     uploadProgressBar.style.width = '0%';
     uploadPercentBadge.textContent = '0%';
 
-    const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
+    const totalBytes = files.reduce((acc, f) => acc + ((f.fileHandle && f.fileHandle.size) || f.size), 0);
     let bytesUploadedAcrossFiles = 0;
     const startTime = Date.now();
 
     for (let fIdx = 0; fIdx < files.length; fIdx++) {
       const file = files[fIdx];
-      const chunkCount = Math.max(1, Math.ceil(file.size / chunkSize));
+      const actualSize = file.fileHandle ? file.fileHandle.size : file.size;
+      const chunkCount = Math.max(1, Math.ceil(actualSize / chunkSize));
 
       for (let cIdx = 0; cIdx < chunkCount; cIdx++) {
         const start = cIdx * chunkSize;
-        const end = Math.min(file.size, start + chunkSize);
+        const end = Math.min(actualSize, start + chunkSize);
         let chunkBlob = file.fileHandle.slice(start, end);
 
         // Encrypt chunk if E2EE
@@ -1681,6 +1693,7 @@
       activeDataChannel.onopen = () => {
         isP2PConnected = true;
         stopWebRTCPolling();
+        setupDataChannelHandlers(activeDataChannel, true);
         shareP2pBadge.classList.remove('hidden');
         shareP2pText.textContent = '⚡ Direct P2P Connected (100 MB/s)';
         showToast('Direct P2P LAN Channel Established! ⚡');
@@ -1728,12 +1741,17 @@
 
       activePeerConnection.ondatachannel = (e) => {
         activeDataChannel = e.channel;
-        activeDataChannel.onopen = () => {
+        const handleOpen = () => {
           isP2PConnected = true;
           stopWebRTCPolling();
+          setupDataChannelHandlers(activeDataChannel, false);
           vaultP2pBadge.classList.remove('hidden');
           showToast('Direct P2P LAN Connected! ⚡');
         };
+        activeDataChannel.onopen = handleOpen;
+        if (activeDataChannel.readyState === 'open') {
+          handleOpen();
+        }
       };
 
       activePeerConnection.onicecandidate = (e) => {
@@ -1816,6 +1834,217 @@
     rtcPollInterval = setInterval(tick, 1500);
     // Initial immediate tick
     setTimeout(tick, 200);
+  }
+
+  // --- WEBRTC P2P DATA CHANNEL ACCELERATOR & PROTOCOL ---
+  const pendingP2PRequests = new Map();
+  const p2pIncomingBuffers = new Map();
+
+  function setupDataChannelHandlers(channel, isSender) {
+    if (!channel) return;
+    channel.binaryType = 'arraybuffer';
+    try {
+      channel.bufferedAmountLowThreshold = 262144; // 256KB buffer
+    } catch (e) {}
+
+    channel.onmessage = async (event) => {
+      // Control messages (JSON strings)
+      if (typeof event.data === 'string') {
+        try {
+          const msg = JSON.parse(event.data);
+          if (isSender && msg.type === 'P2P_REQ_FILE') {
+            const target = stagedFiles.find(f => f.id === msg.fileId) ||
+              (activeDropData && activeDropData.files && activeDropData.files.find(f => f.id === msg.fileId));
+            const handle = target ? (target.fileHandle || target) : null;
+            if (handle && (handle instanceof File || handle instanceof Blob)) {
+              await sendFileViaDataChannel(channel, handle, msg.fileId);
+            } else {
+              try {
+                channel.send(JSON.stringify({ type: 'P2P_FILE_ERROR', fileId: msg.fileId, error: 'File handle not in memory' }));
+              } catch (e) {}
+            }
+          } else if (!isSender && msg.type === 'P2P_FILE_START') {
+            p2pIncomingBuffers.set(msg.fileId, {
+              meta: msg,
+              chunks: [],
+              receivedBytes: 0,
+              totalBytes: msg.size
+            });
+          } else if (!isSender && msg.type === 'P2P_FILE_DONE') {
+            const transfer = p2pIncomingBuffers.get(msg.fileId);
+            if (transfer) {
+              const mime = transfer.meta.mimeType || 'application/octet-stream';
+              const assembledBlob = new Blob(transfer.chunks, { type: mime });
+              p2pIncomingBuffers.delete(msg.fileId);
+              const req = pendingP2PRequests.get(msg.fileId);
+              if (req) {
+                pendingP2PRequests.delete(msg.fileId);
+                req.resolve(assembledBlob);
+              }
+            }
+          } else if (!isSender && msg.type === 'P2P_FILE_ERROR') {
+            const req = pendingP2PRequests.get(msg.fileId);
+            if (req) {
+              pendingP2PRequests.delete(msg.fileId);
+              req.reject(new Error(msg.error || 'P2P file error'));
+            }
+          }
+        } catch (e) {
+          console.warn('P2P control message error:', e);
+        }
+      } else if (!isSender && event.data instanceof ArrayBuffer) {
+        // Binary chunk: 4 bytes id length, UTF-8 fileId, then chunk binary
+        const dv = new DataView(event.data);
+        const idLen = dv.getUint32(0);
+        const idBytes = new Uint8Array(event.data, 4, idLen);
+        const fileId = new TextDecoder().decode(idBytes);
+        const chunkData = event.data.slice(4 + idLen);
+
+        const transfer = p2pIncomingBuffers.get(fileId);
+        if (transfer) {
+          transfer.chunks.push(chunkData);
+          transfer.receivedBytes += chunkData.byteLength;
+        }
+      }
+    };
+  }
+
+  async function sendFileViaDataChannel(channel, fileBlob, fileId) {
+    const CHUNK_SIZE = 64 * 1024; // 64KB chunks
+    const totalSize = fileBlob.size;
+    const idEncoded = new TextEncoder().encode(fileId);
+    const idLen = idEncoded.byteLength;
+
+    channel.send(JSON.stringify({
+      type: 'P2P_FILE_START',
+      fileId,
+      size: totalSize,
+      mimeType: fileBlob.type || 'application/octet-stream'
+    }));
+
+    let offset = 0;
+    while (offset < totalSize) {
+      const nextOffset = Math.min(offset + CHUNK_SIZE, totalSize);
+      const slice = fileBlob.slice(offset, nextOffset);
+      const buf = await slice.arrayBuffer();
+
+      const frame = new Uint8Array(4 + idLen + buf.byteLength);
+      const dv = new DataView(frame.buffer);
+      dv.setUint32(0, idLen);
+      frame.set(idEncoded, 4);
+      frame.set(new Uint8Array(buf), 4 + idLen);
+
+      if (channel.bufferedAmount > channel.bufferedAmountLowThreshold) {
+        await new Promise(res => {
+          const onLow = () => {
+            channel.removeEventListener('bufferedamountlow', onLow);
+            res();
+          };
+          channel.addEventListener('bufferedamountlow', onLow);
+        });
+      }
+
+      channel.send(frame.buffer);
+      offset = nextOffset;
+    }
+
+    channel.send(JSON.stringify({ type: 'P2P_FILE_DONE', fileId }));
+  }
+
+  function requestFileViaP2P(fileId, timeoutMs = 3500) {
+    if (!isP2PConnected || !activeDataChannel || activeDataChannel.readyState !== 'open') {
+      return Promise.reject(new Error('P2P not connected'));
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingP2PRequests.delete(fileId);
+        reject(new Error('P2P request timed out'));
+      }, timeoutMs);
+
+      pendingP2PRequests.set(fileId, {
+        resolve: (blob) => {
+          clearTimeout(timer);
+          resolve(blob);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+
+      try {
+        activeDataChannel.send(JSON.stringify({ type: 'P2P_REQ_FILE', fileId }));
+      } catch (err) {
+        clearTimeout(timer);
+        pendingP2PRequests.delete(fileId);
+        reject(err);
+      }
+    });
+  }
+
+  // Unified File Resolver (P2P + E2EE + Inlined + KV Stream)
+  async function resolveFileBlob(file, dropCode = null, e2eeKey = null) {
+    if (!file) throw new Error('No file provided');
+
+    // 1. Direct local handle (already on device or staged in memory)
+    if (file instanceof File || file instanceof Blob) {
+      return file;
+    }
+    if (file.fileHandle instanceof File || file.fileHandle instanceof Blob) {
+      return file.fileHandle;
+    }
+
+    const mimeType = file.type || 'application/octet-stream';
+
+    // 2. Inlined Data (Zero-Write & Zero-DB Drops)
+    if (file.inlineDataBase64 || file.dataBase64) {
+      const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, mimeType);
+      let blob = rawBlob;
+      if (e2eeKey) {
+        const cipherBuf = await rawBlob.arrayBuffer();
+        const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+        blob = new Blob([plainBuf], { type: mimeType });
+      }
+      blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
+      return blob;
+    }
+
+    // 3. WebRTC Direct P2P LAN Transfer (Zero Cloud, Zero KV Reads)
+    if (isP2PConnected && activeDataChannel && activeDataChannel.readyState === 'open' && file.id) {
+      try {
+        let p2pBlob = await requestFileViaP2P(file.id, 3500);
+        if (e2eeKey) {
+          const cipherBuf = await p2pBlob.arrayBuffer();
+          const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+          p2pBlob = new Blob([plainBuf], { type: mimeType });
+        }
+        p2pBlob = await decompressFileIfCompressed(p2pBlob, file.compressed === 'gzip');
+        return p2pBlob;
+      } catch (p2pErr) {
+        // Fallback transparently to Cloudflare KV download below
+      }
+    }
+
+    // 4. Remote Cloudflare KV Download
+    if (dropCode && file.id) {
+      const fileUrl = getApiUrl(`/api/file/${dropCode}/${file.id}`);
+      const res = await fetch(fileUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      let blob = null;
+      if (e2eeKey) {
+        const cipherBuf = await res.arrayBuffer();
+        const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
+        blob = new Blob([plainBuf], { type: mimeType });
+      } else {
+        blob = await res.blob();
+      }
+      blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
+      return blob;
+    }
+
+    throw new Error('File data could not be loaded');
   }
 
   // --- RETRIEVE DROP & ZERO-KNOWLEDGE DECRYPTION ---
@@ -2218,24 +2447,11 @@
           wrap.appendChild(playOverlay);
           wrap.appendChild(badgeOverlay);
 
-          if (media.inlineDataBase64 || media.dataBase64) {
-            try {
-              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'video/mp4');
-              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
-              const blobUrl = URL.createObjectURL(blob);
-              videoEl.src = blobUrl;
-            } catch (e) {}
-          } else if (drop.isEncrypted && e2eeKey) {
-            try {
-              const res = await fetch(fileUrl);
-              const cipherBuf = await res.arrayBuffer();
-              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-              let blob = new Blob([plainBuf], { type: media.type || 'video/mp4' });
-              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
-              const blobUrl = URL.createObjectURL(blob);
-              videoEl.src = blobUrl;
-            } catch (e) {}
-          } else {
+          try {
+            const blob = await resolveFileBlob(media, drop.code, e2eeKey);
+            const blobUrl = URL.createObjectURL(blob);
+            videoEl.src = blobUrl;
+          } catch (e) {
             videoEl.src = fileUrl;
           }
         } else {
@@ -2251,28 +2467,11 @@
           wrap.appendChild(imgEl);
           wrap.appendChild(hoverBadge);
 
-          if (media.inlineDataBase64 || media.dataBase64) {
-            try {
-              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'image/jpeg');
-              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
-              const blobUrl = URL.createObjectURL(blob);
-              imgEl.src = blobUrl;
-            } catch (e) {
-              imgEl.alt = 'Preview failed';
-            }
-          } else if (drop.isEncrypted && e2eeKey) {
-            try {
-              const res = await fetch(fileUrl);
-              const cipherBuf = await res.arrayBuffer();
-              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-              let blob = new Blob([plainBuf], { type: media.type || 'image/jpeg' });
-              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
-              const blobUrl = URL.createObjectURL(blob);
-              imgEl.src = blobUrl;
-            } catch (e) {
-              imgEl.alt = 'Decryption failed';
-            }
-          } else {
+          try {
+            const blob = await resolveFileBlob(media, drop.code, e2eeKey);
+            const blobUrl = URL.createObjectURL(blob);
+            imgEl.src = blobUrl;
+          } catch (e) {
             imgEl.src = fileUrl;
           }
         }
@@ -2302,33 +2501,14 @@
         footer.querySelector('.btn-save-action').onclick = async (e) => {
           e.stopPropagation();
           const btn = e.currentTarget;
-          if (media.inlineDataBase64 || media.dataBase64) {
-            btn.disabled = true;
-            try {
-              const rawBlob = base64ToBlob(media.inlineDataBase64 || media.dataBase64, media.type || 'application/octet-stream');
-              const blob = await decompressFileIfCompressed(rawBlob, media.compressed === 'gzip');
-              await downloadBlob(blob, media.name);
-            } catch (err) {
-              showToast('Download failed');
-            } finally {
-              btn.disabled = false;
-            }
-          } else if (drop.isEncrypted && e2eeKey) {
-            btn.disabled = true;
-            try {
-              const res = await fetch(fileUrl);
-              const cipherBuf = await res.arrayBuffer();
-              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-              let blob = new Blob([plainBuf], { type: media.type || 'application/octet-stream' });
-              blob = await decompressFileIfCompressed(blob, media.compressed === 'gzip');
-              await downloadBlob(blob, media.name);
-            } catch (err) {
-              showToast('Download failed');
-            } finally {
-              btn.disabled = false;
-            }
-          } else {
-            await triggerDirectDownload(fileUrl + '?download=true', media.name);
+          btn.disabled = true;
+          try {
+            const blob = await resolveFileBlob(media, drop.code, e2eeKey);
+            await downloadBlob(blob, media.name);
+          } catch (err) {
+            showToast('Download failed');
+          } finally {
+            btn.disabled = false;
           }
         };
 
@@ -2384,37 +2564,16 @@
 
         row.querySelector('.btn-download-file').onclick = async (e) => {
           const btn = e.currentTarget;
-          if (file.inlineDataBase64 || file.dataBase64) {
-            btn.disabled = true;
-            btn.textContent = 'Saving...';
-            try {
-              const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, file.type || 'application/octet-stream');
-              const blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
-              await downloadBlob(blob, file.name);
-            } catch (err) {
-              showToast('Download failed');
-            } finally {
-              btn.disabled = false;
-              btn.textContent = 'Download';
-            }
-          } else if (drop.isEncrypted && e2eeKey) {
-            btn.disabled = true;
-            btn.textContent = 'Decrypting...';
-            try {
-              const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
-              const cipherBuf = await res.arrayBuffer();
-              const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-              let blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
-              blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
-              await downloadBlob(blob, file.name);
-            } catch (err) {
-              showToast('Decryption failed');
-            } finally {
-              btn.disabled = false;
-              btn.textContent = 'Download';
-            }
-          } else {
-            await triggerDirectDownload(fileUrl, file.name);
+          btn.disabled = true;
+          btn.textContent = 'Saving...';
+          try {
+            const blob = await resolveFileBlob(file, drop.code, e2eeKey);
+            await downloadBlob(blob, file.name);
+          } catch (err) {
+            showToast('Download failed');
+          } finally {
+            btn.disabled = false;
+            btn.textContent = 'Download';
           }
         };
 
@@ -2429,20 +2588,7 @@
           try {
             const zip = new window.JSZip();
             for (const file of files) {
-              let blob = null;
-              if (file.inlineDataBase64 || file.dataBase64) {
-                const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, file.type || 'application/octet-stream');
-                blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
-              } else if (drop.isEncrypted && e2eeKey) {
-                const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
-                const cipherBuf = await res.arrayBuffer();
-                const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-                blob = new Blob([plainBuf], { type: file.type || 'application/octet-stream' });
-                blob = await decompressFileIfCompressed(blob, file.compressed === 'gzip');
-              } else {
-                const res = await fetch(getApiUrl(`/api/file/${drop.code}/${file.id}`));
-                blob = await res.blob();
-              }
+              const blob = await resolveFileBlob(file, drop.code, e2eeKey);
               const zipPath = file.path || file.name;
               zip.file(zipPath, blob);
             }
@@ -3251,31 +3397,7 @@
     inspectorModal.setAttribute('aria-hidden', 'false');
 
     try {
-      let blob = null;
-
-      // 1. Get Blob: Local File vs Remote Server Drop vs Zero-DB Inline
-      if (file instanceof File || file instanceof Blob) {
-        blob = file;
-      } else if (file.fileHandle instanceof File || file.fileHandle instanceof Blob) {
-        blob = file.fileHandle;
-      } else if (file.inlineDataBase64 || file.dataBase64) {
-        const rawBlob = base64ToBlob(file.inlineDataBase64 || file.dataBase64, mimeType);
-        blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
-      } else if (dropCode && file.id) {
-        const fileUrl = getApiUrl(`/api/file/${dropCode}/${file.id}`);
-        const res = await fetch(fileUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        if (e2eeKey) {
-          const cipherBuf = await res.arrayBuffer();
-          const plainBuf = await CryptoEngine.decryptBytes(cipherBuf, e2eeKey);
-          let rawBlob = new Blob([plainBuf], { type: mimeType || 'application/octet-stream' });
-          blob = await decompressFileIfCompressed(rawBlob, file.compressed === 'gzip');
-        } else {
-          blob = await res.blob();
-        }
-      }
-
+      const blob = await resolveFileBlob(file, dropCode, e2eeKey);
       if (!blob) throw new Error('File data could not be loaded');
       activeInspectorBlob = blob;
 

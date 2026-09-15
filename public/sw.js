@@ -1,5 +1,5 @@
 // Drop PWA Service Worker
-const CACHE_NAME = 'drop-pwa-v1.0.10';
+const CACHE_NAME = 'drop-pwa-v2.0.3';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -11,6 +11,7 @@ const PRECACHE_ASSETS = [
   '/favicon.svg',
   '/vendor/qrcode.js',
   '/vendor/jszip.min.js',
+  '/vendor/jsqr.min.js',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-192.png',
