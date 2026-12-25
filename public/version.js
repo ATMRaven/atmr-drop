@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.2.1';
+window.APP_VERSION = '2.2.2';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.2.1',
+    version: '2.2.2',
     date: 'Dec 25, 2026',
     isLatest: true,
+    badge: 'Mobile Fix',
+    highlights: [
+      'Fixed Unresponsive Mobile Controls & Receive Tab: In Capacitor Android, Network.addListener() returns a plain listener handle ({ remove }) rather than a Promise — calling .catch() directly threw a TypeError during init() before tabs, upload controls, modals, and back navigation were wired',
+      'Hardened Initialization & WebView Compatibility: Isolated every module init with error boundaries, replaced scrollTo({ behavior: "instant" }) with cross-WebView scrollTo(0, 0), and synced aria-selected on Send/Receive tabs'
+    ]
+  },
+  {
+    version: '2.2.1',
+    date: 'Dec 25, 2026',
+    isLatest: false,
     badge: 'Android Fix',
     highlights: [
       'Fixed Android Black Screen on Launch: Removed @capacitor/splash-screen (launchAutoHide: false could block Android 12–16 OnPreDraw forever) and @capacitor/keyboard (inset clash with Capacitor 8 SystemBars)',

@@ -1,6 +1,6 @@
 {
   "name": "atmr-drop",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Ultra-fast cross-device text, image, and file drop web app on Cloudflare Workers + D1 + Sanity CDN",
   "main": "src/index.ts",
   "bin": {

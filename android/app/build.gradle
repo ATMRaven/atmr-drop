@@ -7,8 +7,8 @@ android {
         applicationId "com.atmr.drop"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode System.getenv("APP_VERSION_CODE") ? Integer.parseInt(System.getenv("APP_VERSION_CODE")) : (project.hasProperty("versionCode") ? project.property("versionCode").toInteger() : 20201)
-        versionName System.getenv("APP_VERSION_NAME") ?: (project.hasProperty("versionName") ? project.property("versionName").toString() : "2.2.1")
+        versionCode System.getenv("APP_VERSION_CODE") ? Integer.parseInt(System.getenv("APP_VERSION_CODE")) : (project.hasProperty("versionCode") ? project.property("versionCode").toInteger() : 20202)
+        versionName System.getenv("APP_VERSION_NAME") ?: (project.hasProperty("versionName") ? project.property("versionName").toString() : "2.2.2")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

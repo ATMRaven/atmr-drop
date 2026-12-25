@@ -772,37 +772,40 @@
 
   // --- INITIALIZATION ---
   function init() {
-    setupTheme();
-    setupConfirmDialog();
-    setupHeaderMenus();
-    setupConnectivityBanner();
-    setupGlobalWindowDrop();
-    setupTabs();
-    setupPinInputs();
-    setupSendForm();
-    setupDropzone();
-    setupAdvancedOptions();
-    setupCamera();
-    setupAudioRecorder();
-    setupQrScanner();
-    setupVaultHistory();
-    setupFileInspector();
-    setupInfoModal();
-    setupInAppUpdater();
-    setupMobileAppBanner();
-    setupNativeSendIntent();
-    setupAndroidBackButton();
-    setupStatusBar();
-    setupNativeLifecycle();
-    setupSoundToggle();
-    setupNativeShare();
-    setupGlobalPaste();
-    setupVisibilityManager();
-    setupApiModal();
-    checkDirectUrlOrActiveDrop();
+    const safeRun = (label, fn) => {
+      try { fn(); } catch (err) { console.error(`[Drop init:${label}]`, err); }
+    };
+    safeRun('theme', setupTheme);
+    safeRun('confirm', setupConfirmDialog);
+    safeRun('headerMenus', setupHeaderMenus);
+    safeRun('connectivity', setupConnectivityBanner);
+    safeRun('globalDrop', setupGlobalWindowDrop);
+    safeRun('tabs', setupTabs);
+    safeRun('pinInputs', setupPinInputs);
+    safeRun('sendForm', setupSendForm);
+    safeRun('dropzone', setupDropzone);
+    safeRun('advanced', setupAdvancedOptions);
+    safeRun('camera', setupCamera);
+    safeRun('audio', setupAudioRecorder);
+    safeRun('qrScanner', setupQrScanner);
+    safeRun('vaultHistory', setupVaultHistory);
+    safeRun('inspector', setupFileInspector);
+    safeRun('infoModal', setupInfoModal);
+    safeRun('updater', setupInAppUpdater);
+    safeRun('mobileBanner', setupMobileAppBanner);
+    safeRun('sendIntent', setupNativeSendIntent);
+    safeRun('backButton', setupAndroidBackButton);
+    safeRun('statusBar', setupStatusBar);
+    safeRun('nativeLifecycle', setupNativeLifecycle);
+    safeRun('sound', setupSoundToggle);
+    safeRun('share', setupNativeShare);
+    safeRun('paste', setupGlobalPaste);
+    safeRun('visibility', setupVisibilityManager);
+    safeRun('apiModal', setupApiModal);
+    safeRun('directUrl', checkDirectUrlOrActiveDrop);
     window.addEventListener('hashchange', checkDirectUrlOrActiveDrop);
-    updateHistoryBadge();
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.2.1';
+    safeRun('historyBadge', updateHistoryBadge);
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.2.2';
     ['footer-version-val', 'menu-version-tag', 'info-new-badge', 'info-native-ver'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -1010,8 +1013,19 @@
 
     const Network = window.Capacitor?.Plugins?.Network;
     if (Network && typeof Network.getStatus === 'function') {
-      Network.getStatus().then((st) => applyState(Boolean(st.connected))).catch(() => {});
-      Network.addListener('networkStatusChange', (st) => applyState(Boolean(st.connected))).catch(() => {});
+      try {
+        Promise.resolve(Network.getStatus())
+          .then((st) => { if (st) applyState(Boolean(st.connected)); })
+          .catch(() => {});
+      } catch (_) {}
+      try {
+        if (typeof Network.addListener === 'function') {
+          const handle = Network.addListener('networkStatusChange', (st) => {
+            if (st) applyState(Boolean(st.connected));
+          });
+          if (handle && typeof handle.catch === 'function') handle.catch(() => {});
+        }
+      } catch (_) {}
     }
   }
 
@@ -1054,11 +1068,15 @@
     activeTab = tab === 'receive' ? 'receive' : 'send';
     if (activeTab === 'send') {
       tabSend.classList.add('active');
+      tabSend.setAttribute('aria-selected', 'true');
       tabReceive.classList.remove('active');
+      tabReceive.setAttribute('aria-selected', 'false');
       showView('send');
     } else {
       tabReceive.classList.add('active');
+      tabReceive.setAttribute('aria-selected', 'true');
       tabSend.classList.remove('active');
+      tabSend.setAttribute('aria-selected', 'false');
       showView('receive');
       setTimeout(() => {
         if (pinCells[0]) pinCells[0].focus();
@@ -1072,7 +1090,7 @@
     if (document.activeElement && typeof document.activeElement.blur === 'function') {
       document.activeElement.blur();
     }
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    try { window.scrollTo(0, 0); } catch (_) {}
 
     [viewSend, viewReceive, viewShare, viewVault].forEach(v => {
       if (v) v.classList.remove('active');
