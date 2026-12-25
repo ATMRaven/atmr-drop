@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Swiss Minimalist UI/UX Overhaul: Clean header, zero mobile overflow, unified composer, desktop QR popover, and custom dialogs\n• Friction Removal: Quick Paste/Clear buttons, Save QR PNG export, Zero-DB capacity meter, and single-line actions\n• Hardened Android App: SHA-256 update verification, live download speed, Browser/Keyboard/Network/SplashScreen plugins, and HTTPS-only security config"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Fixed Android Black Screen on Launch: Removed blocking @capacitor/splash-screen (launchAutoHide: false deadlock) and conflicting @capacitor/keyboard\n• Clean Android 12+ Launch Theme: Added values-v31/styles.xml with postSplashScreenTheme and immediate #F5F6F8 WebView background painting"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,9 +198,9 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • Swiss Minimalist UI/UX Overhaul: Zero-overflow header across 320px–1440px, unified text composer with Paste/Clear, single-line quick actions, and Light/Dark themes synced to Android status bar
-            • Friction Removal: Replaced native browser confirm() dialogs with accessible confirmation sheets, added desktop APK QR popover, Save QR PNG, and Zero-DB URL capacity bar
-            • Hardened Android & CI/CD: SHA-256 APK update verification, live download speed, @capacitor/browser, keyboard, network & splash-screen plugins, HTTPS-only network security config, and secret-based signing
+            • **Critical Fix:** Eliminated the Android black screen on launch by removing `@capacitor/splash-screen` (`launchAutoHide: false` could block Android 12–16 `OnPreDraw` permanently) and `@capacitor/keyboard` (inset clash with Capacitor 8's `SystemBars`).
+            • Added proper `values-v31/styles.xml` (`windowSplashScreenBackground`, launcher icon, `postSplashScreenTheme`) and immediate `#F5F6F8` WebView background painting in `MainActivity.onCreate()`.
+            • Includes all `v2.2.0` Swiss Minimalist UI/UX overhaul features.
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

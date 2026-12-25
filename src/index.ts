@@ -15,7 +15,7 @@ type AssertFalse<T extends false> = T;
 export type _FixedLengthStreamNotAny = AssertFalse<IsAny<typeof FixedLengthStream>>;
 
 // Single source of truth for backend version
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 
 // Storage thresholds & limits
 const MAX_CHUNK_SIZE = 24 * 1024 * 1024; // 24 MiB (25,165,824 bytes) server-enforced chunk ceiling

@@ -1,6 +1,6 @@
 {
   "name": "atmr-drop",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Ultra-fast cross-device text, image, and file drop web app on Cloudflare Workers + D1 + Sanity CDN",
   "main": "src/index.ts",
   "bin": {
@@ -41,10 +41,8 @@
     "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
     "@capacitor/haptics": "^8.0.2",
-    "@capacitor/keyboard": "^8.0.7",
     "@capacitor/network": "^8.0.2",
     "@capacitor/share": "^8.0.1",
-    "@capacitor/splash-screen": "^8.0.3",
     "@capacitor/status-bar": "^8.0.3",
     "jsqr": "^1.4.0"
   }

@@ -3,23 +3,15 @@
   "appName": "ATMR Drop",
   "webDir": "public",
   "bundledWebRuntime": false,
+  "backgroundColor": "#F5F6F8",
+  "android": {
+    "backgroundColor": "#F5F6F8"
+  },
   "plugins": {
     "StatusBar": {
       "style": "LIGHT",
       "backgroundColor": "#F5F6F8",
       "overlaysWebView": false
-    },
-    "SplashScreen": {
-      "launchShowDuration": 2500,
-      "launchAutoHide": false,
-      "backgroundColor": "#F5F6F8",
-      "showSpinner": false,
-      "androidScaleType": "CENTER_CROP"
-    },
-    "Keyboard": {
-      "resize": "body",
-      "style": "LIGHT",
-      "resizeOnFullScreen": true
     }
   },
   "server": {

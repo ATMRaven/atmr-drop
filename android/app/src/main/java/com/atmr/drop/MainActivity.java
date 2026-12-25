@@ -3,6 +3,7 @@ package com.atmr.drop;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -19,6 +20,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SendIntentPlugin.class);
         registerPlugin(FileDownloaderPlugin.class);
         super.onCreate(savedInstanceState);
+
+        try {
+            int bg = Color.parseColor("#F5F6F8");
+            getWindow().getDecorView().setBackgroundColor(bg);
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().setBackgroundColor(bg);
+            }
+        } catch (Exception ignored) {}
 
         PluginHandle sendHandle = getBridge() != null ? getBridge().getPlugin("SendIntent") : null;
         if (sendHandle != null && sendHandle.getInstance() instanceof SendIntentPlugin) {

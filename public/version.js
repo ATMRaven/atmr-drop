@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.2.0';
+window.APP_VERSION = '2.2.1';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.2.0',
+    version: '2.2.1',
     date: 'Dec 25, 2026',
     isLatest: true,
+    badge: 'Android Fix',
+    highlights: [
+      'Fixed Android Black Screen on Launch: Removed @capacitor/splash-screen (launchAutoHide: false could block Android 12–16 OnPreDraw forever) and @capacitor/keyboard (inset clash with Capacitor 8 SystemBars)',
+      'Proper Android 12+ Launch Theme: Added values-v31/styles.xml with windowSplashScreenBackground, launcher icon, and postSplashScreenTheme plus immediate #F5F6F8 WebView background painting in MainActivity'
+    ]
+  },
+  {
+    version: '2.2.0',
+    date: 'Dec 25, 2026',
+    isLatest: false,
     badge: 'UI/UX Overhaul',
     highlights: [
       'Complete Swiss Minimalist Redesign: Zero-overflow header across 320px–1440px, unified text composer with quick Paste/Clear, single-line Folder/Photo/Voice controls, and calm Light/Dark themes synced to Android',

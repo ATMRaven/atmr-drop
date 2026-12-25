@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ATMR Drop • System Telemetry &amp; Architecture Report</title>
-  <meta name="description" content="Live Cloudflare D1 and Sanity CDN quota telemetry, free-tier headroom, and capacity breakdown for ATMR Drop v2.2.0.">
+  <meta name="description" content="Live Cloudflare D1 and Sanity CDN quota telemetry, free-tier headroom, and capacity breakdown for ATMR Drop v2.2.1.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -243,7 +243,7 @@
       </div>
       <h1 class="hero-title">100x More Write Headroom at Zero Monthly Cost</h1>
       <p class="hero-subtitle">
-        ATMR Drop v2.2.0 eliminates Cloudflare KV's 1,000 writes/day bottleneck by storing structured drop metadata and &le;128 KB files in Cloudflare D1 while streaming large binary chunks directly to Sanity CDN.
+        ATMR Drop v2.2.1 eliminates Cloudflare KV's 1,000 writes/day bottleneck by storing structured drop metadata and &le;128 KB files in Cloudflare D1 while streaming large binary chunks directly to Sanity CDN.
       </p>
     </section>
 
@@ -477,7 +477,7 @@
     </section>
 
     <footer class="page-footer">
-      <span>ATMR Drop v2.2.0</span>
+      <span>ATMR Drop v2.2.1</span>
       <span>•</span>
       <a href="/">Web App</a>
       <span>•</span>
@@ -523,7 +523,7 @@
           const q = await qRes.json();
           const s = await sRes.json();
           pill.textContent = 'Healthy • Edge Active';
-          verEl.textContent = 'v' + (s.version || '2.2.0');
+          verEl.textContent = 'v' + (s.version || '2.2.1');
           engineEl.textContent = q.engine || (s.storageArchitecture && s.storageArchitecture.metadataDatabase) || 'Cloudflare D1 + Sanity CDN';
           activeDropsEl.textContent = String(q.quota?.activeDrops ?? 0);
           activeChunksEl.textContent = String(q.quota?.sanityStorage?.activeAssets ?? 0);
@@ -533,7 +533,7 @@
         } catch (err) {
           pill.className = 'telemetry-status-pill error';
           pill.textContent = 'Unavailable (' + (err.message || 'error') + ')';
-          verEl.textContent = 'v2.2.0';
+          verEl.textContent = 'v2.2.1';
           activeDropsEl.textContent = '—';
           activeChunksEl.textContent = '—';
         }

@@ -802,7 +802,7 @@
     checkDirectUrlOrActiveDrop();
     window.addEventListener('hashchange', checkDirectUrlOrActiveDrop);
     updateHistoryBadge();
-    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.2.0';
+    const CURRENT_VERSION = window.APP_VERSION || (window.APP_CONFIG && window.APP_CONFIG.version) || '2.2.1';
     ['footer-version-val', 'menu-version-tag', 'info-new-badge', 'info-native-ver'].forEach((id) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -818,19 +818,14 @@
   }
 
   function setupNativeLifecycle() {
-    const SplashScreen = window.Capacitor?.Plugins?.SplashScreen;
-    if (SplashScreen && typeof SplashScreen.hide === 'function') {
-      setTimeout(() => { SplashScreen.hide({ fadeOutDuration: 200 }).catch(() => {}); }, 80);
-    }
-    const Keyboard = window.Capacitor?.Plugins?.Keyboard;
-    if (Keyboard && typeof Keyboard.addListener === 'function') {
+    // Intentionally lightweight: avoid SplashScreen launchAutoHide deadlocks on Android 12-16
+    // and avoid Keyboard resizeOnFullScreen clashing with Capacitor 8's SystemBars inset handler.
+    if (IS_NATIVE && typeof window.visualViewport !== 'undefined') {
       try {
-        Keyboard.addListener('keyboardWillShow', () => {
-          document.body.classList.add('keyboard-open');
-        }).catch(() => {});
-        Keyboard.addListener('keyboardWillHide', () => {
-          document.body.classList.remove('keyboard-open');
-        }).catch(() => {});
+        window.visualViewport.addEventListener('resize', () => {
+          const kbOpen = window.visualViewport.height < window.innerHeight * 0.82;
+          document.body.classList.toggle('keyboard-open', kbOpen);
+        });
       } catch (_) {}
     }
   }
