@@ -1,12 +1,12 @@
 {
-  "name": "Drop • Instant Wire Transfer",
+  "name": "ATMR Drop — Instant Wire Transfer",
   "short_name": "Drop",
   "description": "Minimalist, ultra-fast cross-device text, photo, and file transfer.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#07090e",
-  "theme_color": "#07090e",
+  "background_color": "#F5F6F8",
+  "theme_color": "#F5F6F8",
   "orientation": "portrait-primary",
   "categories": ["utilities", "productivity"],
   "icons": [

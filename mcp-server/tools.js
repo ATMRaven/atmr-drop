@@ -130,9 +130,75 @@ const TOOL_DEFINITIONS = [
         pin: {
           type: 'string',
           description: 'The 4-character alphanumeric PIN to delete.'
+        },
+        uploadToken: {
+          type: 'string',
+          description: 'Optional sender uploadToken if the drop was created outside this MCP session.'
         }
       },
       required: ['pin']
+    }
+  },
+  {
+    name: 'drop_generate_api_key',
+    description: 'Generate a new developer API key for programmatic and automated access to ATMR Drop with elevated rate limits.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Descriptive label or agent name for the API key (e.g. "Antigravity Assistant").'
+        },
+        expiresInDays: {
+          type: 'number',
+          description: 'Optional expiration in days (e.g. 30, 90). Defaults to 0 (never expires).'
+        }
+      }
+    }
+  },
+  {
+    name: 'drop_verify_api_key',
+    description: 'Verify the active API key and check its permissions, rate limits, and status.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'drop_system_quota',
+    description: 'Check current Cloudflare D1 free-tier quota usage (100k writes/day, 5M reads/day), Sanity CDN active storage, and shield mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'drop_health',
+    description: 'Check whether the ATMR Drop edge service is healthy and reachable.',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'drop_system_status',
+    description: 'Retrieve the full system status: feature flags (E2EE, WebRTC, range requests, etc.) and service limits (max TTL, max files, chunk size).',
+    inputSchema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'drop_revoke_api_key',
+    description: 'Permanently revoke an API key. If no key is provided, revokes the currently active key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        apiKey: {
+          type: 'string',
+          description: 'The API key to revoke. Defaults to the currently configured key.'
+        }
+      }
     }
   }
 ];
@@ -270,15 +336,91 @@ async function handleToolCall(name, args = {}) {
     }
 
     case 'drop_delete': {
-      const { pin } = args;
+      const { pin, uploadToken } = args;
       if (!pin) throw new Error('Missing required parameter: pin');
 
-      const res = await client.deleteDrop(pin);
+      const res = await client.deleteDrop(pin, uploadToken);
       return {
         content: [
           {
             type: 'text',
-            text: res.success ? `✓ Drop \`#${pin.toUpperCase()}\` was permanently deleted and wiped from the server.` : `❌ Error: ${res.error}`
+            text: res.success ? `Drop \`#${pin.toUpperCase()}\` was permanently deleted and wiped from D1 & Sanity CDN.` : `Error: ${res.error}`
+          }
+        ]
+      };
+    }
+
+    case 'drop_generate_api_key': {
+      const { name = 'Agent API Key', expiresInDays = 0 } = args;
+      const res = await client.generateApiKey(name, expiresInDays);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `### API Key Generated\n\n- **API Key**: \`${res.apiKey}\`\n- **Name**: ${res.name}\n- **Rate Limit**: ${res.rateLimit} requests/min\n- **Permissions**: ${res.permissions.join(', ')}\n- **Expires At**: ${res.expiresAt ? new Date(res.expiresAt).toISOString() : 'Never (Permanent)'}\n\n**Example Header**:\n\`Authorization: Bearer ${res.apiKey}\``
+          }
+        ]
+      };
+    }
+
+    case 'drop_verify_api_key': {
+      const res = await client.verifyApiKey();
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `### API Key Verified Active\n\n- **Name**: ${res.keyInfo?.name}\n- **Tier**: ${res.keyInfo?.tier}\n- **Rate Limit**: ${res.keyInfo?.rateLimit} req/min\n- **Permissions**: ${(res.keyInfo?.permissions || []).join(', ')}`
+          }
+        ]
+      };
+    }
+
+    case 'drop_system_quota': {
+      const q = await client.getQuota();
+      const s = q.quota?.sanityStorage;
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `### Cloudflare D1 & Sanity CDN Quota Status\n\n- **Engine**: ${q.engine || 'Cloudflare D1 + Sanity CDN'}\n- **Shield Mode**: \`${q.shieldMode}\`\n- **Daily D1 Writes**: ${q.quota.dailyWrites.estimatedUsed} / ${q.quota.dailyWrites.limit} (${q.quota.dailyWrites.usagePercent}%)\n- **Daily D1 Reads**: ${q.quota.dailyReads.estimatedUsed} / ${q.quota.dailyReads.limit} (${q.quota.dailyReads.usagePercent}%)\n- **Remaining D1 Writes**: ${q.quota.dailyWrites.remaining}\n- **Active Drops**: ${q.quota?.activeDrops ?? 0}\n- **Sanity CDN Active Assets**: ${s ? `${s.activeAssets} assets (${formatBytes(s.activeBytes)} / ${formatBytes(s.limitBytes)})` : 'N/A'}`
+          }
+        ]
+      };
+    }
+
+    case 'drop_health': {
+      const res = await client.getHealth();
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `### Service Healthy\n\n- **Status**: ${res.status}\n- **App**: ${res.app}\n- **D1**: ${res.d1 ? 'connected' : 'unknown'}\n- **Sanity**: ${res.sanity ? 'configured' : 'missing'}\n- **Timestamp**: ${new Date(res.timestamp).toISOString()}`
+          }
+        ]
+      };
+    }
+
+    case 'drop_system_status': {
+      const s = await client.getSystemStatus();
+      const features = Object.entries(s.features || {}).map(([k, v]) => `  - ${k}: ${v ? 'enabled' : 'disabled'}`).join('\n');
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `### System Status\n\n- **Status**: ${s.status}\n- **Version**: ${s.version}\n- **Colo**: ${s.cfColo}\n- **Metadata DB**: ${s.storageArchitecture?.metadataDatabase || 'Cloudflare D1'}\n- **Binary Storage**: ${s.storageArchitecture?.binaryStorage || 'Sanity CDN'}\n\n**Features**:\n${features}\n\n**Limits**:\n  - Max TTL: ${s.limits.maxDropTtlSeconds}s\n  - Min TTL: ${s.limits.minDropTtlSeconds}s\n  - Max Files: ${s.limits.maxFilesPerDrop}\n  - Max Text: ${s.limits.maxTextPayloadBytes} bytes\n  - Chunk Size: ${s.limits.chunkSizeBytes} bytes`
+          }
+        ]
+      };
+    }
+
+    case 'drop_revoke_api_key': {
+      const { apiKey } = args;
+      const res = await client.revokeApiKey(apiKey);
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `✓ API key revoked successfully.`
           }
         ]
       };
@@ -292,8 +434,8 @@ async function handleToolCall(name, args = {}) {
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
 }
 

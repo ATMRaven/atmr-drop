@@ -4,7 +4,7 @@ const assert = require('assert');
 
 const CHROMIUM_PATH = 'C:\\Users\\acer nitro\\.gemini\\tools\\chromium\\chrome.exe';
 
-async function runFullSuite(baseUrl = 'http://127.0.0.1:8787') {
+async function runFullSuite(baseUrl = process.env.ATMR_DROP_BASE_URL || 'https://drop.atmr.workers.dev') {
   console.log(`\n======================================================`);
   console.log(`🧪 RUNNING DROP COMPREHENSIVE TEST SUITE (${baseUrl})`);
   console.log(`======================================================\n`);

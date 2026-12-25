@@ -4,16 +4,166 @@
  */
 
 const fs = require('fs');
+const fsp = require('fs/promises');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 
 const DEFAULT_BASE_URL = 'https://drop.atmr.workers.dev';
-const CHUNK_SIZE = 24 * 1024 * 1024; // 24 MB per chunk (Cloudflare KV limit is 25 MB)
+const CHUNK_SIZE = 24 * 1024 * 1024; // 24 MB per chunk (streamed to Sanity CDN)
+
+/**
+ * Resolve the real (symlink-free) path of the deepest existing ancestor of
+ * `p`, then re-append the non-existent remainder. This yields the path the OS
+ * would actually write to, without requiring the leaf to exist yet.
+ */
+async function realpathOfDeepestExisting(p) {
+  let current = path.resolve(p);
+  const suffix = [];
+  // Walk up until we find a component that exists.
+  for (;;) {
+    try {
+      const real = await fsp.realpath(current);
+      return suffix.length ? path.join(real, ...suffix.reverse()) : real;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      const parent = path.dirname(current);
+      if (parent === current) {
+        // Reached filesystem root without finding an existing component.
+        return path.resolve(p);
+      }
+      suffix.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Helper: Check path containment with cross-platform casing awareness
+ */
+function isContained(parentDir, candidatePath) {
+  const p = process.platform === 'win32' ? parentDir.toLowerCase() : parentDir;
+  const c = process.platform === 'win32' ? candidatePath.toLowerCase() : candidatePath;
+  const prefix = p.endsWith(path.sep) ? p : p + path.sep;
+  return c === p || c.startsWith(prefix);
+}
+
+/**
+ * Assert that `relPath` resolves to a location strictly inside `targetDir`,
+ * accounting for symlinks in every existing component.
+ * Throws on traversal, absolute paths, and symlink escape.
+ */
+async function assertInsideJail(targetDir, relPath) {
+  if (typeof relPath !== 'string' || relPath.length === 0) {
+    throw new Error('Rejected manifest entry: empty path');
+  }
+  if (path.isAbsolute(relPath)) {
+    throw new Error(`Rejected manifest entry: absolute path "${relPath}" (Refusing to write outside target directory)`);
+  }
+  if (relPath.includes('\0')) {
+    throw new Error('Rejected manifest entry: NUL byte in path');
+  }
+
+  const resolvedTarget = path.resolve(targetDir);
+  if (!fs.existsSync(resolvedTarget)) {
+    await fsp.mkdir(resolvedTarget, { recursive: true });
+  }
+  const realTargetDir = await fsp.realpath(resolvedTarget);
+  const candidate = path.resolve(realTargetDir, relPath);
+
+  // Lexical containment check first (cheap, catches ../ traversal).
+  if (!isContained(realTargetDir, candidate)) {
+    throw new Error(`Rejected manifest entry: "${relPath}" escapes target directory (Refusing to write outside target directory)`);
+  }
+
+  // Symlink-aware containment check: resolve the real path of the deepest
+  // existing ancestor and verify it is still inside the real target dir.
+  const realCandidate = await realpathOfDeepestExisting(candidate);
+  if (!isContained(realTargetDir, realCandidate)) {
+    throw new Error(
+      `Rejected manifest entry: "${relPath}" resolves outside target directory via symlink (Refusing to write through symlink escaping target directory)`
+    );
+  }
+
+  return realCandidate;
+}
+
+/**
+ * Open a file for writing with symlink-escape protection.
+ * Uses O_NOFOLLOW on the final component and re-verifies the opened fd's
+ * real path and descriptor properties, closing the TOCTOU window between check and open.
+ */
+async function safeOpenForWrite(targetDir, relPath) {
+  const realTargetDir = await fsp.realpath(path.resolve(targetDir));
+  const realCandidate = await assertInsideJail(realTargetDir, relPath);
+
+  await fsp.mkdir(path.dirname(realCandidate), { recursive: true });
+
+  // Re-assert after mkdir: a concurrent actor could have swapped a component
+  // for a symlink between the check above and this point.
+  const rechecked = await realpathOfDeepestExisting(realCandidate);
+  if (!isContained(realTargetDir, rechecked)) {
+    throw new Error(`Rejected manifest entry: "${relPath}" escaped jail during mkdir (Refusing to write outside target directory)`);
+  }
+
+  // Cross-platform O_NOFOLLOW definition (0 on Windows where undefined)
+  const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  // No O_TRUNC: truncation happens only after the descriptor is verified.
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | O_NOFOLLOW;
+
+  let handle;
+  try {
+    handle = await fsp.open(rechecked, flags, 0o600);
+  } catch (err) {
+    if (err.code === 'ELOOP') {
+      throw new Error(`Rejected manifest entry: "${relPath}" is a symlink`);
+    }
+    throw err;
+  }
+
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      throw new Error(`Rejected manifest entry: "${relPath}" descriptor is not a regular file`);
+    }
+    if (stat.nlink > 1) {
+      throw new Error(`Rejected manifest entry: "${relPath}" is a hard link (nlink=${stat.nlink})`);
+    }
+
+    let fdReal = null;
+    try {
+      fdReal = await fsp.realpath(`/proc/self/fd/${handle.fd}`);
+    } catch (procErr) {
+      if (procErr.code !== 'ENOENT') throw procErr;
+    }
+    if (fdReal !== null) {
+      if (!isContained(realTargetDir, fdReal)) {
+        throw new Error(`Rejected manifest entry: "${relPath}" fd escaped jail`);
+      }
+    } else {
+      // No /proc (macOS/Windows): path-based parent check; residual race documented in SECURITY.md.
+      const parentReal = await fsp.realpath(path.dirname(rechecked));
+      if (!isContained(realTargetDir, parentReal)) {
+        throw new Error(`Rejected manifest entry: "${relPath}" parent directory escaped jail`);
+      }
+    }
+
+    await handle.truncate(0);
+  } catch (err) {
+    try { await handle.close(); } catch (_) { /* ignore */ }
+    throw err;
+  }
+
+  return { handle, path: rechecked };
+}
 
 class AtmrDropClient {
   constructor(options = {}) {
     this.baseUrl = (options.baseUrl || process.env.ATMR_DROP_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    this.apiKey = options.apiKey || process.env.ATMR_DROP_API_KEY || null;
+    this._uploadTokens = new Map();
+    this._downloadTokens = new Map();
   }
 
   /**
@@ -25,6 +175,9 @@ class AtmrDropClient {
 
     return new Promise((resolve, reject) => {
       const headers = Object.assign({}, options.headers || {});
+      if (this.apiKey && !headers['Authorization'] && !headers['X-API-Key']) {
+        headers['Authorization'] = `Bearer ${this.apiKey}`;
+      }
       if (bodyBuffer && !headers['Content-Length']) {
         headers['Content-Length'] = bodyBuffer.length;
       }
@@ -98,18 +251,21 @@ class AtmrDropClient {
       }
       const stat = fs.statSync(filePath);
       const name = path.basename(filePath);
-      const id = 'f_' + Math.random().toString(36).substring(2, 9);
-      const chunkCount = Math.max(1, Math.ceil(stat.size / CHUNK_SIZE));
+      const id = 'f_' + crypto.randomBytes(16).toString('hex');
+      const isEmpty = stat.size === 0;
+      const chunkCount = isEmpty ? 0 : Math.max(1, Math.ceil(stat.size / CHUNK_SIZE));
       const mimeType = this._guessMimeType(name);
 
-      fileObjects.push({
-        id,
-        name,
-        filePath,
-        size: stat.size,
-        chunkCount,
-        mimeType
-      });
+      if (!isEmpty) {
+        fileObjects.push({
+          id,
+          name,
+          filePath,
+          size: stat.size,
+          chunkCount,
+          mimeType
+        });
+      }
 
       manifestFiles.push({
         id,
@@ -118,7 +274,8 @@ class AtmrDropClient {
         type: mimeType,
         size: stat.size,
         chunkCount,
-        chunkSize: CHUNK_SIZE
+        chunkSize: isEmpty ? 0 : CHUNK_SIZE,
+        ...(isEmpty ? { inlineDataBase64: '' } : {})
       });
     }
 
@@ -143,6 +300,18 @@ class AtmrDropClient {
     }
 
     const dropData = res.data;
+    if (dropData.uploadToken) {
+      this._uploadTokens.set(dropData.code, dropData.uploadToken);
+    }
+    if (Array.isArray(dropData.files)) {
+      dropData.files.forEach((sf, i) => {
+        if (sf && sf.id) {
+          if (manifestFiles[i]) manifestFiles[i].id = sf.id;
+          const fo = fileObjects.find(x => x.name === sf.name);
+          if (fo) fo.id = sf.id;
+        }
+      });
+    }
 
     // 2. Stream File Chunks
     for (let fIdx = 0; fIdx < fileObjects.length; fIdx++) {
@@ -156,11 +325,16 @@ class AtmrDropClient {
           const buffer = Buffer.alloc(chunkLen);
           fs.readSync(fd, buffer, 0, chunkLen, start);
 
+          const chunkHeaders = { 'Content-Type': 'application/octet-stream' };
+          if (dropData.uploadToken) {
+            chunkHeaders['X-Upload-Token'] = dropData.uploadToken;
+          }
+
           const chunkRes = await this._request(
             `/api/drop/${dropData.code}/file/${file.id}/chunk/${cIdx}`,
             {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/octet-stream' }
+              headers: chunkHeaders
             },
             buffer
           );
@@ -179,6 +353,45 @@ class AtmrDropClient {
             });
           }
         }
+
+        // For multi-chunk files, call the complete endpoint to verify chunk integrity and commit metadata
+        if (file.chunkCount > 1) {
+          let completeSuccess = false;
+          let completeAttempts = 0;
+          const maxAttempts = 6;
+          let backoffMs = 100;
+
+          while (!completeSuccess && completeAttempts < maxAttempts) {
+            completeAttempts++;
+            const compHeaders = { 'Content-Type': 'application/json' };
+            if (dropData.uploadToken) {
+              compHeaders['X-Upload-Token'] = dropData.uploadToken;
+            }
+
+            const compRes = await this._request(
+              `/api/drop/${dropData.code}/file/${file.id}/complete`,
+              {
+                method: 'POST',
+                headers: compHeaders
+              }
+            );
+
+            if (compRes.status === 200) {
+              completeSuccess = true;
+              break;
+            }
+
+            if (compRes.status === 409 && compRes.data?.retryable && completeAttempts < maxAttempts) {
+              await new Promise((r) => setTimeout(r, backoffMs));
+              backoffMs = Math.min(2000, backoffMs * 2);
+              continue;
+            }
+
+            throw new Error(
+              compRes.data?.error || `Failed completing upload for ${file.name} (HTTP ${compRes.status})`
+            );
+          }
+        }
       } finally {
         fs.closeSync(fd);
       }
@@ -188,6 +401,7 @@ class AtmrDropClient {
       success: true,
       code: dropData.code,
       directUrl: dropData.directUrl || `${this.baseUrl}/${dropData.code}`,
+      uploadToken: dropData.uploadToken || null,
       expiresAt: dropData.expiresAt,
       ttlSeconds: dropData.ttlSeconds,
       burnAfterRead: dropData.burnAfterRead,
@@ -214,6 +428,10 @@ class AtmrDropClient {
       return { success: false, error: res.data.error || `HTTP ${res.status}` };
     }
 
+    if (res.data.downloadToken) {
+      this._downloadTokens.set(cleanPin, res.data.downloadToken);
+    }
+
     return res.data;
   }
 
@@ -222,24 +440,31 @@ class AtmrDropClient {
    * @param {string} code 4-character PIN
    * @param {string} fileId File ID in manifest
    * @param {string} destPath Target destination file path
+   * @param {Object} [options]
    */
-  async downloadFile(code, fileId, destPath) {
+  async downloadFile(code, fileId, destPath, options = {}) {
     const cleanPin = String(code).trim().toUpperCase();
-    const res = await this._request(`/api/file/${cleanPin}/${fileId}`);
+    const dlToken = options.downloadToken || this._downloadTokens.get(cleanPin);
+    const headers = dlToken ? { 'X-Download-Token': dlToken } : {};
+    const res = await this._request(`/api/file/${cleanPin}/${fileId}`, { headers });
 
     if (res.status !== 200) {
       throw new Error(`Failed to download file ${fileId} (HTTP ${res.status})`);
     }
 
-    const dir = path.dirname(destPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    const resolved = path.resolve(destPath);
+    const parentDir = path.dirname(resolved);
+    const fileName = path.basename(resolved);
+    const { handle, path: writtenPath } = await safeOpenForWrite(parentDir, fileName);
+    try {
+      await handle.writeFile(res.rawBuffer);
+    } finally {
+      await handle.close();
     }
 
-    fs.writeFileSync(destPath, res.rawBuffer);
     return {
       success: true,
-      path: destPath,
+      path: writtenPath,
       size: res.rawBuffer.length
     };
   }
@@ -251,11 +476,21 @@ class AtmrDropClient {
    */
   async downloadAllFiles(code, outputDir) {
     const cleanPin = String(code).trim().toUpperCase();
-    const dropInfo = await this.getDrop(cleanPin, { peek: true });
+    let dropInfo = await this.getDrop(cleanPin, { peek: true });
 
     if (!dropInfo.success || !dropInfo.drop) {
       throw new Error(dropInfo.error || 'Drop not found');
     }
+
+    if (dropInfo.drop.burnAfterRead && !dropInfo.downloadToken && !this._downloadTokens.get(cleanPin)) {
+      dropInfo = await this.getDrop(cleanPin, { peek: false });
+      if (!dropInfo.success || !dropInfo.drop) {
+        throw new Error(dropInfo.error || 'Drop not found');
+      }
+    }
+
+    const dlToken = dropInfo.downloadToken || this._downloadTokens.get(cleanPin);
+    const dlHeaders = dlToken ? { 'X-Download-Token': dlToken } : {};
 
     const files = dropInfo.drop.files || [];
     if (files.length === 0) {
@@ -264,19 +499,39 @@ class AtmrDropClient {
 
     const targetDir = path.resolve(outputDir);
     if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+      await fsp.mkdir(targetDir, { recursive: true });
     }
 
     const downloaded = [];
     for (const f of files) {
       const relPath = f.path || f.name;
-      const targetFile = path.join(targetDir, relPath);
-      await this.downloadFile(cleanPin, f.id, targetFile);
+      // Pre-check jail boundary to prevent unauthorized network fetches
+      await assertInsideJail(targetDir, relPath);
+
+      let res = await this._request(`/api/file/${cleanPin}/${f.id}`, { headers: dlHeaders });
+      // Retry transient 404/409 up to 4 times with backoff
+      if (res.status === 404 || res.status === 409) {
+        for (let attempt = 0; attempt < 4 && (res.status === 404 || res.status === 409); attempt++) {
+          await new Promise((r) => setTimeout(r, 200 * (attempt + 1)));
+          res = await this._request(`/api/file/${cleanPin}/${f.id}`, { headers: dlHeaders });
+        }
+      }
+      if (res.status !== 200) {
+        throw new Error(`Failed to download file ${f.id} (HTTP ${res.status})`);
+      }
+
+      const { handle, path: writtenPath } = await safeOpenForWrite(targetDir, relPath);
+      try {
+        await handle.writeFile(res.rawBuffer);
+      } finally {
+        await handle.close();
+      }
+
       downloaded.push({
         id: f.id,
         name: f.name,
-        path: targetFile,
-        size: f.size
+        path: writtenPath,
+        size: res.rawBuffer.length
       });
     }
 
@@ -315,15 +570,19 @@ class AtmrDropClient {
   /**
    * Permanently delete / revoke a drop
    * @param {string} code 4-character PIN
+   * @param {string} [uploadToken] Optional sender upload token override
    */
-  async deleteDrop(code) {
+  async deleteDrop(code, uploadToken = null) {
     const cleanPin = String(code).trim().toUpperCase();
-    const res = await this._request(`/api/drop/${cleanPin}`, { method: 'DELETE' });
+    const token = uploadToken || this._uploadTokens.get(cleanPin);
+    const headers = token ? { 'X-Upload-Token': token } : {};
+    const res = await this._request(`/api/drop/${cleanPin}`, { method: 'DELETE', headers });
 
     if (res.status !== 200 || !res.data.success) {
       return { success: false, error: res.data?.error || `HTTP ${res.status}` };
     }
 
+    this._uploadTokens.delete(cleanPin);
     return { success: true, message: `Drop #${cleanPin} permanently deleted` };
   }
 
@@ -355,6 +614,91 @@ class AtmrDropClient {
     };
     return map[ext] || 'application/octet-stream';
   }
+
+  /**
+   * Generate a new Developer API Key
+   */
+  async generateApiKey(name = 'Developer Key', expiresInDays = 0) {
+    const payload = JSON.stringify({ name, expiresInDays });
+    const res = await this._request('/api/keys/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    }, Buffer.from(payload));
+
+    if (res.status !== 201 && res.status !== 200) {
+      throw new Error(`Failed to generate API key (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+
+    if (res.data?.apiKey) {
+      this.apiKey = res.data.apiKey;
+    }
+    return res.data;
+  }
+
+  /**
+   * Verify the current API key
+   */
+  async verifyApiKey() {
+    const res = await this._request('/api/keys/verify', { method: 'GET' });
+    if (res.status !== 200) {
+      throw new Error(`API key verification failed (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+    return res.data;
+  }
+
+  /**
+   * Revoke an API key
+   */
+  async revokeApiKey(key) {
+    const targetKey = key || this.apiKey;
+    if (!targetKey) throw new Error('No API key specified to revoke');
+    const res = await this._request('/api/keys/revoke', {
+      method: 'DELETE',
+      headers: { 'X-API-Key': targetKey }
+    });
+    if (res.status !== 200) {
+      throw new Error(`Failed to revoke API key (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+    return res.data;
+  }
+
+  /**
+   * Fetch current system quota metrics
+   */
+  async getQuota() {
+    const res = await this._request('/api/system/quota');
+    if (res.status !== 200) {
+      throw new Error(`Failed to fetch quota (HTTP ${res.status})`);
+    }
+    return res.data;
+  }
+
+  /**
+   * Check backend health status
+   */
+  async getHealth() {
+    const res = await this._request('/api/health');
+    if (res.status !== 200) {
+      throw new Error(`Health check failed (HTTP ${res.status})`);
+    }
+    return res.data;
+  }
+
+  /**
+   * Retrieve backend system diagnostic status and limits
+   */
+  async getSystemStatus() {
+    const res = await this._request('/api/system/status');
+    if (res.status !== 200) {
+      throw new Error(`Failed to fetch system status (HTTP ${res.status})`);
+    }
+    return res.data;
+  }
 }
 
-module.exports = { AtmrDropClient };
+module.exports = {
+  AtmrDropClient,
+  realpathOfDeepestExisting,
+  assertInsideJail,
+  safeOpenForWrite,
+};

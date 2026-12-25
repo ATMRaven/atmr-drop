@@ -4,7 +4,14 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish GitHub Release & upload APK to Cloudflare D1/Sanity'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +23,38 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Resolve Version & Deterministic versionCode
+        id: ver
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const refTag = process.env.GITHUB_REF_NAME && /^v\d+\.\d+\.\d+$/.test(process.env.GITHUB_REF_NAME)
+              ? process.env.GITHUB_REF_NAME.slice(1) : null;
+            const version = refTag || pkg.version;
+            const [maj, min, pat] = version.split(".").map(Number);
+            const code = (maj * 10000) + (min * 100) + pat;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `code=${code}\n`);
+            console.log(`Resolved version=${version} versionCode=${code}`);
+          '
+
+      - name: Sync Web Version & Capacitor Android
+        run: |
+          sed -i "s/window.APP_VERSION = '.*';/window.APP_VERSION = '${{ steps.ver.outputs.version }}';/" public/version.js
+          npx cap sync android
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
@@ -23,64 +62,146 @@ jobs:
           distribution: 'zulu'
           java-version: '21'
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
+      - name: Setup Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Node Dependencies
-        run: npm ci
-
-      - name: Inject Build Version into Web Assets
+      - name: Ensure Android SDK Platform & Build-Tools
         run: |
-          sed -i "s/window.APP_VERSION = '.*';/window.APP_VERSION = '2.0.${{ github.run_number }}';/" public/version.js
-          echo "Injected window.APP_VERSION = '2.0.${{ github.run_number }}' into public/version.js"
+          COMPILE_SDK=$(grep -oE 'compileSdkVersion\s*=\s*[0-9]+' android/variables.gradle | grep -oE '[0-9]+' || echo "36")
+          echo "Checking Android SDK platform $COMPILE_SDK"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-${COMPILE_SDK}" "build-tools;${COMPILE_SDK}.0.0" > /dev/null 2>&1 || true
 
-      - name: Sync Capacitor Web Assets
-        run: npx cap sync android
+      - name: Configure Release Signing from GitHub Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d '\r\n' | base64 --decode > android/app/atmr-drop-release.p12
+          fi
+          CLEAN_STORE_PASS=$(printf '%s' "$STORE_PASS" | tr -d '\r\n')
+          CLEAN_KEY_PASS=$(printf '%s' "${KEY_PASS:-$STORE_PASS}" | tr -d '\r\n')
+          CLEAN_ALIAS=$(printf '%s' "${KEY_ALIAS:-atmr-drop-key}" | tr -d '\r\n')
+          cat > android/keystore.properties <<EOF
+          storeFile=app/atmr-drop-release.p12
+          storePassword=${CLEAN_STORE_PASS}
+          keyAlias=${CLEAN_ALIAS}
+          keyPassword=${CLEAN_KEY_PASS}
+          EOF
 
       - name: Make Gradle Executable
         run: chmod +x android/gradlew
 
       - name: Build Android Signed Release APK
         env:
-          APP_VERSION_CODE: ${{ github.run_number }}
-          APP_VERSION_NAME: 2.0.${{ github.run_number }}
+          APP_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.ver.outputs.version }}
+          ATMR_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ATMR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ATMR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           ./gradlew assembleRelease --no-daemon
 
-      - name: Name release APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk atmr-drop.apk
-
-      - name: Upload APK Binary to Cloudflare KV Database
+      - name: Cryptographically Verify Signed APK & Generate Manifest
+        env:
+          EXPECTED_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          VERSION_NAME: ${{ steps.ver.outputs.version }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
         run: |
-          echo "Uploading APK to Cloudflare Database..."
-          curl -f -s -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=2.0.${{ github.run_number }}" \
-            -H "X-Deploy-Key: atmr_drop_deploy_key_2026" \
-            -H "Content-Type: application/vnd.android.package-archive" \
-            --data-binary "@atmr-drop.apk"
-          echo "APK successfully stored in Cloudflare database for direct in-app downloads!"
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No signed release APK found!"
+            exit 1
+          fi
+          echo "Located signed APK: $APK_PATH"
+          cp "$APK_PATH" atmr-drop.apk
+          cp "$APK_PATH" "atmr-drop-${VERSION_NAME}.apk"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          AAPT="$BUILD_TOOLS/aapt"
+
+          echo "=== apksigner verify ==="
+          CERT_OUT=$("$APKSIGNER" verify --print-certs atmr-drop.apk)
+          echo "$CERT_OUT"
+          ACTUAL_SHA=$(echo "$CERT_OUT" | grep -E "certificate SHA-256 digest:" | head -n 1 | awk '{print $NF}' | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          echo "Actual cert SHA-256: $ACTUAL_SHA"
+          if [ -n "$EXPECTED_SHA256" ]; then
+            EXP_NORM=$(echo "$EXPECTED_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+            if [ "$ACTUAL_SHA" != "$EXP_NORM" ]; then
+              echo "ERROR: Certificate SHA-256 mismatch! Expected $EXP_NORM, got $ACTUAL_SHA"
+              exit 1
+            fi
+            echo "Certificate SHA-256 MATCHED ANDROID_CERT_SHA256!"
+          fi
+
+          echo "=== aapt dump badging ==="
+          "$AAPT" dump badging atmr-drop.apk | grep -E "^package:"
+
+          APK_SHA256=$(sha256sum atmr-drop.apk | awk '{print $1}')
+          APK_SIZE=$(stat -c%s atmr-drop.apk)
+          PUB_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat > latest.json <<EOF
+          {
+            "versionName": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE},
+            "apkUrl": "https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk",
+            "edgeApkUrl": "https://drop.atmr.workers.dev/api/apk/latest",
+            "sha256": "${APK_SHA256}",
+            "sizeBytes": ${APK_SIZE},
+            "minSupportedVersionCode": 10000,
+            "mandatory": false,
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Swiss Light/Dark UI overhaul, custom dialogs, desktop QR popover, hardened Android APK updater & SHA-256 verification.",
+            "publishedAt": "${PUB_AT}"
+          }
+          EOF
+          cat latest.json
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: atmr-drop-apk
-          path: atmr-drop.apk
+          name: atmr-drop-apk-v${{ steps.ver.outputs.version }}
+          path: |
+            atmr-drop.apk
+            atmr-drop-${{ steps.ver.outputs.version }}.apk
+            latest.json
 
-      - name: Create GitHub Release & Upload APK
+      - name: Upload APK Binary to Cloudflare D1 + Sanity CDN
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish == true) || startsWith(github.ref, 'refs/tags/v')
+        env:
+          DEPLOY_KEY: ${{ secrets.ATMR_APK_DEPLOY_KEY }}
+          VERSION_NAME: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
+            exit 0
+          fi
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Swiss Minimalist UI/UX Overhaul: Clean header, zero mobile overflow, unified composer, desktop QR popover, and custom dialogs\n• Friction Removal: Quick Paste/Clear buttons, Save QR PNG export, Zero-DB capacity meter, and single-line actions\n• Hardened Android App: SHA-256 update verification, live download speed, Browser/Keyboard/Network/SplashScreen plugins, and HTTPS-only security config"))')
+          HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
+            -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
+            -H "X-Deploy-Key: ${DEPLOY_KEY}" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary "@atmr-drop.apk")
+          echo "Cloudflare APK upload HTTP $HTTP_CODE"
+          cat /tmp/upload_resp.json
+          test "$HTTP_CODE" -eq 200
+
+      - name: Create GitHub Release & Attach Verified APK
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish == true) || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/main'
         with:
-          tag_name: v2.0.${{ github.run_number }}
-          name: The Daily Drop Android v2.0.${{ github.run_number }}
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: ATMR Drop Android v${{ steps.ver.outputs.version }}
+          make_latest: 'true'
           body: |
-            • WebRTC P2P Direct Local LAN DataChannel Transfer: High-speed zero-cloud transfers directly between devices on the same network
-            • Zero-Knowledge E2EE (AES-256-GCM): End-to-end client-side encryption for all files, text notes, and inlined drops
-            • Cloudflare Free Plan Quota Sentinel: Strict write/delete budget defense with zero-list KV architecture
-            • Fixed Inlined File Decryption & Preview: Instant gallery inspection and downloads for encrypted files and photos
-            • Call Stack Protection: Chunked binary encoding preventing V8 memory spikes on large payloads
-            • Bulletproof In-App APK Updater: Direct background streaming with auto-install permission prompt
-            • Native Android File Downloader: MediaStore.Downloads and DownloadManager integration with system notifications
-          files: atmr-drop.apk
+            • Swiss Minimalist UI/UX Overhaul: Zero-overflow header across 320px–1440px, unified text composer with Paste/Clear, single-line quick actions, and Light/Dark themes synced to Android status bar
+            • Friction Removal: Replaced native browser confirm() dialogs with accessible confirmation sheets, added desktop APK QR popover, Save QR PNG, and Zero-DB URL capacity bar
+            • Hardened Android & CI/CD: SHA-256 APK update verification, live download speed, @capacitor/browser, keyboard, network & splash-screen plugins, HTTPS-only network security config, and secret-based signing
+          files: |
+            atmr-drop.apk
+            atmr-drop-${{ steps.ver.outputs.version }}.apk
+            latest.json

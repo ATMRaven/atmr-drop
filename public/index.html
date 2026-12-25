@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Drop • Instant Cross-Device Transfer</title>
   <meta name="description" content="Minimalist, ultra-fast cross-device text, photo, and file transfer with WebRTC P2P and Zero-Knowledge E2EE.">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#07080b">
+  <meta name="theme-color" id="meta-theme-color" content="#F5F6F8">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -15,157 +15,269 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <!-- Clean Modern Typography: Inter & JetBrains Mono -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function() {
+      try {
+        if (localStorage.getItem('atmr_drop_theme') === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          var mc = document.getElementById('meta-theme-color');
+          if (mc) mc.setAttribute('content', '#0C0F15');
+        }
+        var isCap = Boolean(
+          (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ||
+          window.location.origin === 'https://localhost' ||
+          window.location.origin === 'capacitor://localhost'
+        );
+        if (isCap) document.documentElement.setAttribute('data-native', 'true');
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-  <div class="app-container">
-    
-    <!-- Minimalist Header -->
+  <div class="app-shell">
+
+    <!-- Minimalist Top Navigation Bar -->
     <header class="app-header">
       <div class="brand">
-        <a href="/" class="brand-link">
+        <a href="/" class="brand-link" aria-label="Drop Home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path>
+            </svg>
+          </span>
           <span class="brand-name">drop</span>
-          <span class="brand-dot"></span>
         </a>
+        <span class="header-status-dot" id="header-status-dot" title="Connected to Cloudflare Global Edge" aria-label="Online"></span>
       </div>
-      <div class="header-right-actions">
-        <a href="/api/apk/latest" download="atmr-drop.apk" id="btn-header-apk" class="btn-apk-header" title="Download Android App (APK)" aria-label="Download Android App APK">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V9a7 7 0 0 1 14 0v7M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3H6v3z"></path><circle cx="9" cy="9" r="1"></circle><circle cx="15" cy="9" r="1"></circle></svg>
-          <span class="btn-apk-text">Get APK</span>
+
+      <div class="header-actions">
+        <!-- Single Direct APK CTA (web only; opens QR popover on desktop) -->
+        <a href="/api/apk/latest" download="atmr-drop.apk" id="btn-header-apk" class="btn-apk-header web-only" title="Get Android App (APK)" aria-label="Get Android App APK">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="2" width="12" height="20" rx="2.5" ry="2.5"></rect>
+            <line x1="12" y1="18" x2="12.01" y2="18"></line>
+          </svg>
+          <span class="btn-apk-text">Get App</span>
         </a>
-        <button type="button" id="btn-toggle-sound" class="btn-sound-toggle" title="Sound Effects: ON (Click to Mute)" aria-label="Toggle Sound Effects">
-          <svg id="sound-icon-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-          <svg id="sound-icon-off" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+
+        <button type="button" id="btn-theme-toggle" class="icon-btn" title="Switch color theme" aria-label="Switch color theme">
+          <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          <svg id="theme-icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
         </button>
-        <button type="button" id="btn-open-info" class="btn-info-toggle" title="About App & What's New" aria-label="About and What's New">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+
+        <button type="button" id="btn-open-history" class="btn-vault-toggle" title="Open Vault History" aria-label="Vault History">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg>
+          <span class="vault-btn-label">Vault</span>
+          <span id="history-badge-count" class="count-badge hidden">0</span>
         </button>
-        <button type="button" id="btn-open-history" class="btn-vault-history-toggle" title="Open Vault History">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg>
-          <span>Vault</span>
-          <span id="history-badge-count" class="history-count-badge hidden">0</span>
-        </button>
-        <div class="status-badge" title="Connected to Cloudflare Global Edge">
-          <span class="status-dot"></span>
-          <span class="status-label">Online</span>
+
+        <!-- Overflow Tools Menu Trigger -->
+        <div class="menu-anchor">
+          <button type="button" id="btn-open-tools" class="icon-btn" title="More tools & settings" aria-label="More tools and settings" aria-haspopup="menu" aria-expanded="false" aria-controls="tools-menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="5" r="1"></circle>
+              <circle cx="12" cy="12" r="1"></circle>
+              <circle cx="12" cy="19" r="1"></circle>
+            </svg>
+          </button>
+
+          <div id="tools-menu" class="popover-menu hidden" role="menu" aria-label="Tools and settings">
+            <div class="popover-section-label">Preferences</div>
+            <button type="button" id="btn-toggle-sound" class="menu-item" role="menuitem">
+              <span class="menu-item-icon">
+                <svg id="sound-icon-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+                <svg id="sound-icon-off" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+              </span>
+              <span class="menu-item-text">Sound Effects</span>
+              <span id="sound-state-pill" class="menu-item-pill on">On</span>
+            </button>
+
+            <div class="popover-divider"></div>
+            <div class="popover-section-label">Tools &amp; Info</div>
+
+            <button type="button" id="btn-open-api" class="menu-item" role="menuitem">
+              <span class="menu-item-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+              </span>
+              <span class="menu-item-text">Developer API &amp; Keys</span>
+            </button>
+
+            <a href="/metrics" class="menu-item" role="menuitem" id="menu-link-metrics">
+              <span class="menu-item-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+              </span>
+              <span class="menu-item-text">Edge Stats &amp; Quota</span>
+            </a>
+
+            <button type="button" id="btn-open-info" class="menu-item" role="menuitem">
+              <span class="menu-item-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+              </span>
+              <span class="menu-item-text">About &amp; What's New</span>
+              <span class="menu-item-ver" id="menu-version-tag">v2.2.0</span>
+            </button>
+
+            <button type="button" id="btn-menu-check-update" class="menu-item" role="menuitem">
+              <span class="menu-item-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              </span>
+              <span class="menu-item-text">Check for Updates</span>
+            </button>
+
+            <div class="popover-divider web-only"></div>
+            <a href="/api/apk/latest" download="atmr-drop.apk" class="menu-item web-only" role="menuitem" id="menu-link-apk">
+              <span class="menu-item-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+              </span>
+              <span class="menu-item-text">Download Android APK</span>
+            </a>
+
+            <div class="popover-status-foot">
+              <span class="status-dot-mini" id="menu-status-dot"></span>
+              <span id="menu-status-text">Cloudflare D1 + Sanity Edge</span>
+            </div>
+          </div>
         </div>
+      </div>
+
+      <!-- Desktop QR Download Popover (triggered by #btn-header-apk on desktop) -->
+      <div id="apk-qr-popover" class="apk-qr-popover hidden web-only" role="dialog" aria-label="Download Drop for Android">
+        <div class="apk-qr-head">
+          <div>
+            <div class="apk-qr-title">Drop for Android</div>
+            <div class="apk-qr-meta" id="apk-qr-meta">Latest APK • Direct download</div>
+          </div>
+          <button type="button" id="btn-close-apk-qr" class="btn-modal-close sm" aria-label="Close">&times;</button>
+        </div>
+        <div class="apk-qr-canvas-wrap">
+          <div id="apk-qr-canvas" class="apk-qr-canvas"></div>
+        </div>
+        <p class="apk-qr-caption">Scan with your phone camera to install</p>
+        <a href="/api/apk/latest" download="atmr-drop.apk" class="btn-primary sm full-width" id="apk-qr-direct-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          <span>Download APK Directly</span>
+        </a>
       </div>
     </header>
 
-    <!-- Mobile App Suggestion Banner (Web Browsers) -->
-    <aside id="mobile-app-banner" class="app-banner hidden" aria-label="Get the Mobile App">
-      <div class="app-banner-content">
-        <div class="app-banner-icon">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V9a7 7 0 0 1 14 0v7M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3H6v3z"></path><circle cx="9" cy="9" r="1"></circle><circle cx="15" cy="9" r="1"></circle></svg>
-        </div>
-        <div class="app-banner-text">
-          <div class="app-banner-title-row">
-            <span class="app-banner-title">Download Drop for Android</span>
-            <span class="app-banner-pill">Direct APK</span>
-          </div>
-          <span class="app-banner-desc">System Share Sheet, mic voice recording &amp; background drops</span>
-        </div>
-      </div>
-      <div class="app-banner-actions">
-        <a href="/api/apk/latest" download="atmr-drop.apk" class="btn-primary sm btn-banner-download" id="banner-download-btn">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-          Get APK
-        </a>
-        <button type="button" id="btn-dismiss-app-banner" class="btn-ghost-icon" title="Dismiss" aria-label="Dismiss banner">
-          &times;
-        </button>
-      </div>
+    <!-- Offline Status Banner -->
+    <aside id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path><path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
+      <span>Offline — cached drops only until connection returns</span>
     </aside>
 
-    <!-- Segmented Pill Control (Send / Receive) -->
-    <div class="tab-control" role="tablist">
-      <button id="tab-send" class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-send">
-        <svg class="tab-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-        Send
+    <!-- Segmented Pill Switcher -->
+    <nav class="tab-control" role="tablist" aria-label="Transfer mode">
+      <button type="button" id="tab-send" class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-send">
+        <svg class="tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+        <span>Send</span>
       </button>
-      <button id="tab-receive" class="tab-btn" role="tab" aria-selected="false" aria-controls="view-receive">
-        <svg class="tab-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-        Receive
+      <button type="button" id="tab-receive" class="tab-btn" role="tab" aria-selected="false" aria-controls="view-receive">
+        <svg class="tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        <span>Receive</span>
       </button>
-    </div>
+    </nav>
 
-    <!-- Main Card Container -->
+    <!-- Main Elevated Surface -->
     <main class="app-card">
 
       <!-- ================= VIEW 1: SEND ================= -->
       <section id="view-send" class="view-panel active" role="tabpanel" aria-labelledby="tab-send">
-        
-        <!-- Active Drop Banner (When an unexpired drop is active) -->
+
+        <!-- Active Drop Banner -->
         <div id="active-drop-banner" class="active-drop-banner hidden">
           <div class="active-banner-left">
             <span class="active-pulse-ring"></span>
             <div class="active-banner-info">
-              <span class="active-banner-title">Active Drop <strong>#<span id="active-banner-pin">----</span></strong></span>
+              <span class="active-banner-title">Active #<strong id="active-banner-pin">----</strong></span>
               <span id="active-banner-time" class="active-banner-time">14:59 left</span>
             </div>
           </div>
           <div class="active-banner-actions">
-            <button type="button" id="btn-banner-view" class="btn-banner-view">View Drop ↗</button>
-            <button type="button" id="btn-banner-delete" class="btn-banner-delete" title="Delete Drop">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            <button type="button" id="btn-banner-view" class="btn-banner-view">Open</button>
+            <button type="button" id="btn-banner-delete" class="btn-banner-delete" title="Delete active drop" aria-label="Delete active drop">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
-            <button type="button" id="btn-banner-dismiss" class="btn-banner-dismiss" title="Dismiss banner">&times;</button>
+            <button type="button" id="btn-banner-dismiss" class="btn-banner-dismiss" title="Dismiss banner" aria-label="Dismiss banner">&times;</button>
           </div>
         </div>
 
-        <!-- Textarea -->
-        <div class="form-group">
-          <textarea id="input-text" class="clean-textarea" placeholder="Paste text, links, code, or notes..." rows="3"></textarea>
-          <!-- Live Content Detection Bar -->
-          <div id="live-input-bar" class="live-input-bar hidden">
-            <div class="live-tag" id="live-tag">
-              <span class="live-tag-badge" id="live-tag-badge">🔗 Link</span>
-              <span class="live-tag-desc" id="live-tag-desc">github.com</span>
+        <!-- Unified Text Composer -->
+        <div class="composer-box">
+          <textarea id="input-text" class="composer-textarea" placeholder="Paste text, links, code, or a note..." rows="3"></textarea>
+          <div class="composer-footer">
+            <div class="composer-footer-left">
+              <span id="composer-hint" class="composer-hint">Paste links, notes, or files</span>
+              <div id="live-input-bar" class="live-input-bar hidden">
+                <span class="live-tag-badge" id="live-tag-badge">Link</span>
+                <span class="live-tag-desc" id="live-tag-desc"></span>
+              </div>
             </div>
-            <div class="live-stats" id="live-stats">0 chars</div>
+            <div class="composer-footer-right">
+              <span id="live-stats" class="live-stats hidden">0 chars</span>
+              <button type="button" id="btn-clear-send" class="composer-mini-btn hidden" title="Clear text" aria-label="Clear text">Clear</button>
+              <button type="button" id="btn-paste-send" class="composer-mini-btn accent" title="Paste from clipboard">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <span>Paste</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- File Upload Dropzone (Supports Files & Folders) -->
-        <div class="form-group upload-studio-group">
-          <div id="dropzone" class="clean-dropzone" role="button" tabindex="0">
+        <!-- File Dropzone + Balanced Single-Line Quick Actions -->
+        <div class="upload-group">
+          <div id="dropzone" class="clean-dropzone" role="button" tabindex="0" aria-label="Browse or drop files to upload">
             <input type="file" id="file-input" class="hidden-input" multiple>
             <input type="file" id="folder-input" class="hidden-input" webkitdirectory directory multiple>
             <div class="dropzone-inner">
-              <div class="dropzone-icon">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+              <div class="dropzone-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
               </div>
               <div class="dropzone-text">
-                <span class="dropzone-title">Drop files here or tap to browse</span>
-                <span class="dropzone-sub">Photos, videos, folders &amp; large files up to 10 GB</span>
+                <span class="dropzone-title">Drop files or tap to browse</span>
+                <span class="dropzone-sub">Photos, videos, folders &amp; files up to 10 GB</span>
               </div>
             </div>
           </div>
 
-          <!-- Prominent Action Bar for Folder, Camera Quick Snap & Audio Voice Note -->
           <div class="upload-quick-actions">
-            <button type="button" id="btn-folder-snap" class="upload-action-btn" title="Upload entire folder / directory">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-              <span>Upload Folder</span>
+            <button type="button" id="btn-folder-snap" class="upload-action-btn" title="Upload an entire folder">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              <span>Folder</span>
             </button>
             <button type="button" id="btn-camera" class="upload-action-btn" title="Capture photo with camera">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
-              <span>Take Photo</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+              <span>Photo</span>
             </button>
             <button type="button" id="btn-record-audio" class="upload-action-btn" title="Record voice or audio note">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
-              <span>Record Audio</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+              <span>Voice</span>
             </button>
           </div>
 
-          <!-- Staged files chips -->
+          <!-- Staged Files Header + Capacity Bar + Chips -->
+          <div id="staged-files-header" class="staged-header hidden">
+            <span id="staged-summary-text" class="staged-summary-text">0 files · 0 B</span>
+            <button type="button" id="btn-clear-staged" class="composer-mini-btn danger">Clear all</button>
+          </div>
+
+          <div id="zero-db-meter" class="zero-db-meter hidden">
+            <div class="zero-db-meter-top">
+              <span>Zero-DB URL capacity</span>
+              <span id="zero-db-meter-val">0 B / 2.5 MB</span>
+            </div>
+            <div class="zero-db-meter-track">
+              <div id="zero-db-meter-fill" class="zero-db-meter-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+
           <div id="staged-files-list" class="staged-chips-list hidden"></div>
         </div>
 
-        <!-- Options Bar -->
+        <!-- Clean Single-Row Options -->
         <div class="options-bar">
           <div class="option-item">
             <label for="select-ttl" class="option-label">Expires</label>
@@ -175,139 +287,151 @@
               <option value="3600">1 hour</option>
               <option value="86400">24 hours</option>
             </select>
-            <span id="ttl-limit-notice" class="ttl-limit-notice hidden">⚠️ Files &gt;1GB capped at 1h</span>
           </div>
-          <div class="option-item">
-            <label class="clean-toggle">
-              <input type="checkbox" id="check-burn">
-              <span class="toggle-track"></span>
-              <span class="toggle-label">Burn after reading</span>
-            </label>
-          </div>
+          <label class="clean-toggle option-burn-toggle" id="burn-toggle-wrap">
+            <input type="checkbox" id="check-burn">
+            <span class="toggle-track"></span>
+            <span class="toggle-label">Burn after read</span>
+          </label>
         </div>
 
-        <!-- Advanced Settings Toggle & Drawer (Custom 4-Char PIN & E2EE) -->
+        <p id="ttl-limit-notice" class="inline-notice warning hidden">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <span>Files over 1 GB are capped at 1 hour expiry.</span>
+        </p>
+
+        <!-- Advanced Options Accordion -->
         <div class="advanced-section">
-          <button type="button" id="btn-toggle-advanced" class="btn-advanced-toggle">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-            <span>Advanced Options</span>
-            <span class="advanced-chevron" id="advanced-chevron">▾</span>
+          <button type="button" id="btn-toggle-advanced" class="btn-advanced-toggle" aria-expanded="false" aria-controls="advanced-drawer">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+            <span>Advanced options</span>
+            <span id="advanced-active-dots" class="advanced-active-dots hidden"></span>
+            <svg class="advanced-chevron" id="advanced-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </button>
 
           <div id="advanced-drawer" class="advanced-drawer hidden">
-            <!-- Custom 4-Character PIN Input -->
             <div class="advanced-field">
               <label for="input-custom-pin" class="advanced-label">
-                <span>Custom 4-Char PIN (Vanity Code)</span>
-                <span class="advanced-sublabel">Letters &amp; numbers (e.g. COOL, 7777)</span>
+                <span>Custom 4-char code</span>
+                <span class="advanced-sublabel">Optional vanity letters or digits (e.g. COOL)</span>
               </label>
-              <input type="text" id="input-custom-pin" class="clean-input custom-pin-input" maxlength="4" placeholder="Auto-generate" autocomplete="off">
+              <input type="text" id="input-custom-pin" class="clean-input custom-pin-input" maxlength="4" placeholder="AUTO" autocomplete="off" autocapitalize="characters" spellcheck="false">
             </div>
 
-            <!-- Zero-Knowledge E2EE Toggle -->
+            <div class="advanced-divider"></div>
+
             <div class="advanced-field">
-              <label class="clean-toggle e2ee-toggle">
+              <label class="clean-toggle full-row" id="e2ee-toggle-wrap">
                 <input type="checkbox" id="check-e2ee">
                 <span class="toggle-track"></span>
-                <div class="e2ee-toggle-label-wrap">
-                  <span class="e2ee-badge-pill">🔐 Zero-Knowledge E2EE</span>
-                  <span class="advanced-sublabel">Client-side AES-256-GCM (#key=...)</span>
-                </div>
+                <span class="toggle-meta">
+                  <span class="toggle-title">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                    <span>Zero-Knowledge E2EE</span>
+                  </span>
+                  <span class="advanced-sublabel">AES-256-GCM in browser • key stays in <code>#key=</code></span>
+                </span>
               </label>
             </div>
 
-            <!-- Zero-Database URL Link (Fragment Drop) -->
             <div class="advanced-field">
-              <label class="clean-toggle zero-db-toggle">
+              <label class="clean-toggle full-row">
                 <input type="checkbox" id="check-zero-db">
                 <span class="toggle-track"></span>
-                <div class="e2ee-toggle-label-wrap">
-                  <span class="zero-db-badge-pill">⚡ Zero-Database Link</span>
-                  <span class="advanced-sublabel">Stored 100% in URL fragment (0 database writes, unlimited)</span>
-                </div>
+                <span class="toggle-meta">
+                  <span class="toggle-title">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                    <span>Zero-Database Link</span>
+                  </span>
+                  <span class="advanced-sublabel">Packed in URL fragment (0 DB writes, ≤ 2.5 MB, always encrypted)</span>
+                </span>
               </label>
             </div>
           </div>
         </div>
 
-        <!-- Real-Time Upload Progress Widget -->
-        <div id="upload-progress-container" class="upload-progress-container hidden">
+        <!-- Upload Progress -->
+        <div id="upload-progress-container" class="upload-progress-container hidden" role="status" aria-live="polite">
           <div class="upload-progress-header">
             <div class="upload-status-title-wrap">
-              <div class="upload-spinner"></div>
-              <span id="upload-status-text" class="upload-status-text">Uploading files...</span>
+              <span class="upload-spinner"></span>
+              <span id="upload-status-text" class="upload-status-text">Uploading...</span>
             </div>
-            <span id="upload-percent-badge" class="upload-percent-badge">0%</span>
+            <div class="upload-progress-right-ctrl">
+              <span id="upload-percent-badge" class="upload-percent-badge">0%</span>
+              <button type="button" id="btn-cancel-upload" class="btn-cancel-upload" aria-label="Cancel upload">Cancel</button>
+            </div>
           </div>
           <div class="upload-progress-track">
-            <div id="upload-progress-bar" class="upload-progress-bar" style="width: 0%;">
-              <div class="progress-shimmer"></div>
-            </div>
+            <div id="upload-progress-bar" class="upload-progress-bar" style="width: 0%;"></div>
           </div>
           <div class="upload-progress-stats">
-            <span id="upload-bytes-text" class="upload-stat-left">0 KB / 0 KB</span>
-            <span id="upload-speed-text" class="upload-stat-right">0 KB/s</span>
+            <span id="upload-bytes-text">0 B / 0 B</span>
+            <span id="upload-speed-text">—</span>
           </div>
         </div>
 
         <!-- Primary Action -->
         <div class="action-footer">
-          <button id="btn-send-drop" class="btn-primary full-width">
+          <button type="button" id="btn-send-drop" class="btn-primary full-width">
             <span class="btn-text">Create Drop</span>
+            <kbd class="btn-kbd" aria-hidden="true">⌘↵</kbd>
           </button>
         </div>
 
       </section>
 
-      <!-- ================= VIEW 2: RECEIVE (PIN INPUT & QR SCANNER) ================= -->
+      <!-- ================= VIEW 2: RECEIVE ================= -->
       <section id="view-receive" class="view-panel" role="tabpanel" aria-labelledby="tab-receive">
-        
+
         <div class="receive-intro">
-          <h2 class="section-title">Enter 4-Digit PIN</h2>
-          <p class="section-desc">Type code or scan sender's QR code with camera</p>
+          <h2 class="section-title">Enter Drop Code</h2>
+          <p class="section-desc">Type the 4-character code or scan the sender's QR</p>
         </div>
 
-        <!-- 4-Box PIN Input (Case-Insensitive Alphanumeric + Auto-Paste) -->
-        <div class="pin-input-group">
-          <input type="text" id="pin-digit-1" class="pin-box" maxlength="1" autocomplete="off" autofocus>
-          <input type="text" id="pin-digit-2" class="pin-box" maxlength="1" autocomplete="off">
-          <input type="text" id="pin-digit-3" class="pin-box" maxlength="1" autocomplete="off">
-          <input type="text" id="pin-digit-4" class="pin-box" maxlength="1" autocomplete="off">
+        <!-- 4-Box Alphanumeric Code Input -->
+        <div class="pin-input-group" role="group" aria-label="4-character drop code">
+          <input type="text" id="pin-digit-1" class="pin-box" maxlength="1" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code character 1">
+          <input type="text" id="pin-digit-2" class="pin-box" maxlength="1" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code character 2">
+          <input type="text" id="pin-digit-3" class="pin-box" maxlength="1" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code character 3">
+          <input type="text" id="pin-digit-4" class="pin-box" maxlength="1" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code character 4">
         </div>
 
-        <!-- Smart Clipboard PIN Paste Helper -->
+        <!-- Clipboard Detection Helper -->
         <div id="pin-clipboard-helper" class="pin-clipboard-helper hidden">
           <button type="button" id="btn-paste-pin" class="btn-paste-pin-pill">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-            <span>Paste PIN from Clipboard (<strong id="clipboard-pin-text">ABCD</strong>)</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span>Open copied code <strong id="clipboard-pin-text">ABCD</strong></span>
           </button>
         </div>
 
-        <!-- QR Scanner Fast Action Button -->
         <div class="receive-quick-actions">
-          <button type="button" id="btn-scan-qr" class="btn-qr-scan-action">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><rect x="7" y="7" width="10" height="10" rx="1"></rect></svg>
-            <span>Scan QR Code with Camera</span>
+          <button type="button" id="btn-scan-qr" class="upload-action-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><rect x="7" y="7" width="10" height="10" rx="1"></rect></svg>
+            <span>Scan QR</span>
+          </button>
+          <button type="button" id="btn-paste-receive" class="upload-action-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span>Paste Link</span>
           </button>
         </div>
 
         <div class="action-footer">
-          <button id="btn-fetch-drop" class="btn-primary full-width">
-            Retrieve Drop
+          <button type="button" id="btn-fetch-drop" class="btn-primary full-width">
+            <span class="btn-text">Retrieve Drop</span>
           </button>
         </div>
 
       </section>
 
-      <!-- ================= VIEW 3: SHARE (ACTIVE PIN, WEBRTC & QR) ================= -->
+      <!-- ================= VIEW 3: SHARE ================= -->
       <section id="view-share" class="view-panel">
-        
-        <!-- Drop Picked Up Banner -->
+
         <div id="share-pickup-banner" class="share-pickup-banner hidden">
-          <div class="pickup-pulse-dot"></div>
+          <span class="pickup-pulse-dot"></span>
           <div class="pickup-banner-text">
-            <strong class="pickup-heading">Drop Picked Up! 🎉</strong>
-            <span class="pickup-desc">Retrieved on receiver's device</span>
+            <strong class="pickup-heading">Picked up</strong>
+            <span class="pickup-desc">Opened on receiver's device</span>
           </div>
         </div>
 
@@ -319,91 +443,86 @@
           <span id="share-time-left" class="time-badge">14:59</span>
         </div>
 
-        <!-- PIN Code Display -->
-        <div class="pin-hero-card" id="btn-copy-pin" title="Click to copy PIN">
-          <span class="pin-label">Room PIN</span>
-          <div id="share-pin-code" class="pin-hero-digits">----</div>
-          <span class="pin-hint">Click to copy</span>
-        </div>
+        <button type="button" class="pin-hero-card" id="btn-copy-pin" title="Click to copy code">
+          <span class="pin-label">Drop Code</span>
+          <span id="share-pin-code" class="pin-hero-digits">----</span>
+          <span class="pin-hint" id="pin-copy-hint">Tap to copy</span>
+        </button>
 
-        <!-- P2P, E2EE & Zero-DB Badges -->
         <div id="share-badges-row" class="share-badges-row">
           <div id="share-zero-db-badge" class="badge-pill cyan-pill hidden">
-            <span>⚡ Zero-Database Link (100% Serverless)</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+            <span>Zero-DB Link</span>
           </div>
           <div id="share-e2ee-badge" class="badge-pill gold-pill hidden">
-            <span>🔐 Zero-Knowledge E2EE</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            <span>E2EE</span>
           </div>
           <div id="share-p2p-badge" class="badge-pill green-pill">
             <span class="p2p-dot"></span>
-            <span id="share-p2p-text">⚡ P2P Direct LAN Ready</span>
+            <span id="share-p2p-text">Direct LAN Ready</span>
           </div>
         </div>
 
-        <!-- Drop Payload Overview Widget -->
         <div id="share-drop-info" class="share-payload-card">
           <div class="payload-card-header">
             <div class="payload-badge" id="share-payload-badge">
-              <span class="payload-badge-icon" id="share-badge-icon">🔗</span>
+              <span class="payload-badge-icon" id="share-badge-icon"></span>
               <span class="payload-badge-text" id="share-badge-text">Web Link</span>
             </div>
             <span class="payload-stat-pill" id="share-payload-stat">1 URL</span>
           </div>
 
-          <!-- Link Box -->
           <div id="share-link-box" class="share-link-box hidden">
-            <div class="share-link-icon-wrap">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+            <div class="share-link-icon-wrap" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
             </div>
             <div class="share-link-details">
-              <span class="share-link-domain" id="share-link-domain">github.com</span>
-              <span class="share-link-full" id="share-link-url">https://github.com/...</span>
+              <span class="share-link-domain" id="share-link-domain"></span>
+              <span class="share-link-full" id="share-link-url"></span>
             </div>
-            <a id="share-link-open-btn" class="btn-ghost sm btn-open-link" href="#" target="_blank" rel="noopener noreferrer" title="Open in new browser tab">
-              Open ↗
-            </a>
+            <a id="share-link-open-btn" class="btn-secondary sm" href="#" target="_blank" rel="noopener noreferrer">Open</a>
           </div>
 
-          <!-- Text Preview Box -->
           <div id="share-text-box" class="share-text-box hidden">
             <div class="share-text-snippet" id="share-text-snippet"></div>
           </div>
 
-          <!-- Attached Files / Folders Breakdown -->
           <div id="share-files-box" class="share-files-box hidden">
             <div class="share-files-chips" id="share-files-chips"></div>
           </div>
         </div>
 
-        <!-- QR Code & Direct Link -->
         <div class="share-qr-wrapper">
           <div id="share-qrcode-canvas" class="clean-qr-box"></div>
-          <p class="qr-hint">Scan with camera on phone or tablet</p>
+          <div class="qr-meta-row">
+            <span class="qr-hint">Scan to open on another device</span>
+            <button type="button" id="btn-save-qr" class="composer-mini-btn">Save QR</button>
+          </div>
         </div>
 
         <div class="copy-url-group">
-          <input type="text" id="share-direct-url" class="clean-input readonly" readonly>
+          <input type="text" id="share-direct-url" class="clean-input readonly" readonly aria-label="Direct share link">
           <div class="copy-url-actions">
-            <button id="btn-copy-url" class="btn-secondary">Copy Link</button>
-            <button type="button" id="btn-native-share" class="btn-primary btn-share-native" title="Share via System Apps (WhatsApp, Messages, AirDrop)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+            <button type="button" id="btn-copy-url" class="btn-secondary">Copy Link</button>
+            <button type="button" id="btn-native-share" class="btn-primary btn-share-native">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
               <span>Share</span>
             </button>
           </div>
         </div>
 
-        <div id="share-burn-badge" class="burn-alert hidden">
-          🔥 Burn-after-reading enabled: will self-destruct once downloaded.
+        <div id="share-burn-badge" class="inline-notice danger hidden">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>
+          <span>Self-destructs on server once downloaded.</span>
         </div>
 
         <div class="share-actions-row">
           <button type="button" id="btn-view-vault-sender" class="btn-secondary">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
-            <span>View in Vault</span>
+            <span>View Vault</span>
           </button>
-          <button type="button" id="btn-cancel-drop" class="btn-danger-action">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            <span>Delete Drop</span>
+          <button type="button" id="btn-cancel-drop" class="btn-danger-outline">
+            <span>Delete</span>
           </button>
           <button type="button" id="btn-new-send" class="btn-secondary">
             <span>New Drop</span>
@@ -412,148 +531,184 @@
 
       </section>
 
-      <!-- ================= VIEW 4: VAULT (DECRYPTED RESULTS) ================= -->
+      <!-- ================= VIEW 4: VAULT ================= -->
       <section id="view-vault" class="view-panel">
-        
+
         <div class="vault-header">
           <div class="vault-status">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-            <span>Decrypted Drop</span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <span>Ready</span>
           </div>
           <span id="receive-expiry-text" class="time-badge">14:59</span>
         </div>
 
-        <!-- Transfer Tech Badges (P2P / E2EE / Zero-DB) -->
         <div class="vault-tech-row">
           <div id="vault-zero-db-badge" class="badge-pill cyan-pill hidden">
-            <span>⚡ Zero-Database Drop (Decrypted from URL)</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+            <span>Zero-DB URL Drop</span>
           </div>
           <div id="vault-e2ee-badge" class="badge-pill gold-pill hidden">
-            <span>🔐 Zero-Knowledge Decrypted</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            <span>E2EE Decrypted</span>
           </div>
           <div id="vault-p2p-badge" class="badge-pill green-pill hidden">
-            <span>⚡ P2P Direct Local Transfer</span>
+            <span class="p2p-dot"></span>
+            <span>P2P Direct LAN</span>
           </div>
         </div>
 
-        <div id="receive-burn-notice" class="burn-alert hidden">
-          🔥 This drop has self-destructed on the server.
+        <div id="receive-burn-notice" class="inline-notice danger hidden">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 3z"></path></svg>
+          <span>This drop has self-destructed on the server. Save copies before closing.</span>
         </div>
 
-        <!-- Direct Link Hero Card -->
+        <div id="vault-e2ee-unlock" class="vault-e2ee-unlock hidden">
+          <div class="vault-e2ee-unlock-header">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <span>Missing decryption key</span>
+          </div>
+          <p class="vault-e2ee-unlock-desc">Paste the key from the sender's full link (<code>#key=...</code>) to decrypt locally.</p>
+          <div class="vault-e2ee-unlock-row">
+            <input type="text" id="input-vault-e2ee-key" class="clean-input" placeholder="Paste key or #key=..." autocomplete="off">
+            <button type="button" id="btn-vault-unlock-e2ee" class="btn-primary sm">Decrypt</button>
+          </div>
+        </div>
+
         <div id="received-link-hero" class="vault-link-hero hidden">
           <div class="vault-link-hero-top">
-            <div class="vault-link-hero-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+            <div class="vault-link-hero-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
             </div>
             <div class="vault-link-hero-meta">
-              <div class="vault-link-domain-badge" id="vault-link-domain">github.com</div>
-              <div class="vault-link-url" id="vault-link-url">https://github.com/...</div>
+              <div class="vault-link-domain-badge" id="vault-link-domain"></div>
+              <div class="vault-link-url" id="vault-link-url"></div>
             </div>
           </div>
           <div class="vault-link-hero-actions">
-            <a id="vault-link-open-btn" class="btn-primary full-width btn-open-main-link" href="#" target="_blank" rel="noopener noreferrer">
-              <span>Open in Browser ↗</span>
-            </a>
-            <button type="button" id="vault-link-copy-btn" class="btn-secondary full-width">
-              <span>Copy Link</span>
-            </button>
+            <a id="vault-link-open-btn" class="btn-primary full-width" href="#" target="_blank" rel="noopener noreferrer">Open Link</a>
+            <button type="button" id="vault-link-copy-btn" class="btn-secondary full-width">Copy Link</button>
           </div>
         </div>
 
-        <!-- Decrypted Text / Message Note -->
         <div id="received-text-container" class="vault-block hidden">
           <div class="block-top">
             <div class="block-label-group">
               <span class="block-label" id="received-text-label">Text Note</span>
-              <span class="block-sub-badge hidden" id="received-text-badge">🔗 Contains Links</span>
+              <span class="block-sub-badge hidden" id="received-text-badge">Links</span>
             </div>
             <div class="block-actions">
-              <a id="btn-open-received-link" class="btn-primary sm btn-link-action hidden" href="#" target="_blank" rel="noopener noreferrer">
-                Open Link ↗
-              </a>
-              <button id="btn-copy-received-text" class="btn-ghost sm">Copy</button>
+              <a id="btn-open-received-link" class="btn-primary sm hidden" href="#" target="_blank" rel="noopener noreferrer">Open Link</a>
+              <button type="button" id="btn-copy-received-text" class="btn-secondary sm">Copy</button>
             </div>
           </div>
           <div id="received-text-content" class="text-preview-box"></div>
         </div>
 
-        <!-- Received Media & Photos -->
         <div id="received-images-container" class="vault-block hidden">
           <div class="block-top">
-            <span class="block-label" id="received-media-label">Media &amp; Photos (<span id="images-count">0</span>)</span>
+            <span class="block-label" id="received-media-label">Media (<span id="images-count">0</span>)</span>
           </div>
           <div id="received-images-grid" class="image-gallery-grid"></div>
         </div>
 
-        <!-- Received Files & Directories -->
         <div id="received-files-container" class="vault-block hidden">
           <div class="block-top">
-            <span class="block-label">Files &amp; Folders (<span id="files-count">0</span>)</span>
-            <button id="btn-download-all-zip" class="btn-secondary sm">Download All (.zip)</button>
+            <span class="block-label">Files (<span id="files-count">0</span>)</span>
+            <button type="button" id="btn-download-all-zip" class="btn-secondary sm">Download ZIP</button>
           </div>
           <div id="received-files-list" class="file-rows-list"></div>
         </div>
 
-        <div class="action-footer vault-actions-footer">
-          <button type="button" id="btn-delete-vault-drop" class="btn-danger-action hidden">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            Delete From Server
-          </button>
-          <button type="button" id="btn-receive-another" class="btn-secondary">
-            Done
-          </button>
+        <div class="vault-actions-footer">
+          <button type="button" id="btn-delete-vault-drop" class="btn-danger-outline hidden">Delete From Server</button>
+          <button type="button" id="btn-receive-another" class="btn-secondary">Done</button>
         </div>
 
       </section>
 
     </main>
 
-    <!-- Minimalist Footer -->
+    <!-- Compact Mobile-Web Android APK Strip (sits cleanly BELOW the main card, hidden on desktop & inside APK) -->
+    <aside id="mobile-app-banner" class="app-banner hidden web-only" aria-label="Download Drop for Android">
+      <div class="app-banner-content">
+        <div class="app-banner-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+        </div>
+        <div class="app-banner-text">
+          <div class="app-banner-title">Drop for Android</div>
+          <div class="app-banner-desc">Share sheet &amp; auto-updates</div>
+        </div>
+      </div>
+      <div class="app-banner-actions">
+        <a href="/api/apk/latest" download="atmr-drop.apk" class="btn-primary sm" id="banner-download-btn">Get APK</a>
+        <button type="button" id="btn-dismiss-app-banner" class="btn-ghost-icon" title="Dismiss" aria-label="Dismiss">&times;</button>
+      </div>
+    </aside>
+
+    <!-- Minimal Footer -->
     <footer class="app-footer">
-      <span>drop.atmr.workers.dev</span>
-      <span class="footer-dot">•</span>
-      <button type="button" id="btn-check-update" class="footer-version-btn" title="Check for updates">v<span id="footer-version-val">2.0.0</span></button>
-      <span class="footer-dot">•</span>
-      <a href="/metrics" class="footer-metrics-link" style="color: var(--text-muted); text-decoration: none; font-size: 11px; transition: color 0.15s ease;" onmouseover="this.style.color='#38bdf8'" onmouseout="this.style.color='var(--text-muted)'">Stats &amp; Impact</a>
-      <span class="footer-dot">•</span>
-      <span>Encrypted P2P &amp; Edge</span>
+      <span id="footer-host">drop.atmr.workers.dev</span>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <button type="button" id="btn-check-update" class="footer-version-btn" title="Check for updates">v<span id="footer-version-val">2.2.0</span></button>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <a href="/metrics" class="footer-link">Stats</a>
+      <span class="footer-sep" aria-hidden="true">·</span>
+      <a href="/api-docs.html" class="footer-link" id="footer-docs-link">API</a>
     </footer>
 
   </div>
 
+  <!-- Full-Window Drag-and-Drop Overlay -->
+  <div id="global-drop-overlay" class="global-drop-overlay hidden" aria-hidden="true">
+    <div class="global-drop-card">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+      <span>Drop files anywhere to stage</span>
+    </div>
+  </div>
+
+  <!-- Custom Accessible Confirm Dialog (replaces all native window.confirm()) -->
+  <div id="confirm-modal" class="clean-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-hidden="true">
+    <div class="modal-overlay" id="confirm-modal-overlay"></div>
+    <div class="modal-card confirm-modal-card">
+      <h3 class="confirm-title" id="confirm-title">Confirm action</h3>
+      <p class="confirm-desc" id="confirm-desc">Are you sure you want to proceed?</p>
+      <div class="confirm-actions">
+        <button type="button" id="btn-confirm-cancel" class="btn-secondary">Cancel</button>
+        <button type="button" id="btn-confirm-ok" class="btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Camera Photo Modal -->
-  <div id="camera-modal" class="clean-modal" aria-hidden="true">
+  <div id="camera-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="Take Photo" aria-hidden="true">
     <div class="modal-overlay"></div>
     <div class="modal-card">
       <div class="modal-header">
         <h3 class="modal-heading">Take Photo</h3>
-        <button id="btn-camera-close" class="btn-modal-close">&times;</button>
+        <button type="button" id="btn-camera-close" class="btn-modal-close" aria-label="Close camera">&times;</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body camera-body">
         <video id="camera-video" autoplay playsinline></video>
         <canvas id="camera-canvas" class="hidden"></canvas>
       </div>
       <div class="modal-footer">
-        <button id="btn-camera-snap" class="btn-primary full-width">Capture</button>
+        <button type="button" id="btn-camera-snap" class="btn-primary full-width">Capture Photo</button>
       </div>
     </div>
   </div>
 
   <!-- Audio Voice Recorder Modal -->
-  <div id="audio-recorder-modal" class="clean-modal audio-modal" aria-hidden="true">
+  <div id="audio-recorder-modal" class="clean-modal audio-modal" role="dialog" aria-modal="true" aria-label="Voice Recorder" aria-hidden="true">
     <div class="modal-overlay" id="audio-recorder-overlay"></div>
     <div class="modal-card audio-recorder-modal-card">
-      <div class="modal-header audio-recorder-header">
-        <div class="audio-modal-header-title">
-          <span class="audio-modal-icon">🎙️</span>
-          <h3 class="modal-heading">Voice Audio Recorder</h3>
+      <div class="modal-header">
+        <div class="modal-title-inline">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+          <h3 class="modal-heading">Voice Note</h3>
         </div>
-        <button type="button" id="btn-audio-close" class="btn-modal-close" title="Close recorder">&times;</button>
+        <button type="button" id="btn-audio-close" class="btn-modal-close" aria-label="Close recorder">&times;</button>
       </div>
       <div class="modal-body audio-recorder-body">
-        
-        <!-- Live Visualizer & Wave Animation -->
         <div class="audio-visualizer-container">
           <div id="audio-waveform-bars" class="waveform-bars-wrapper idle">
             <span class="wave-bar"></span>
@@ -570,64 +725,41 @@
             <span class="wave-bar"></span>
           </div>
           <div class="audio-recording-indicator hidden" id="audio-recording-pulse">
-            <span class="pulse-dot"></span>
-            <span class="rec-label">REC</span>
+            <span class="pulse-dot danger"></span>
+            <span>REC</span>
           </div>
         </div>
-
-        <!-- Timer & Status Display -->
         <div class="audio-timer-display" id="audio-timer-text">00:00</div>
-        <div class="audio-status-hint" id="audio-status-hint">Tap Start to record high-clarity voice note</div>
-
-        <!-- Recorded Audio Preview Player -->
+        <div class="audio-status-hint" id="audio-status-hint">Ready to record a voice note</div>
         <div id="audio-preview-container" class="audio-preview-box hidden">
           <audio id="audio-player-preview" controls preload="metadata"></audio>
         </div>
-
       </div>
-      <div class="modal-footer audio-recorder-footer">
-        <!-- Initial Idle State -->
+      <div class="modal-footer">
         <div id="audio-idle-controls" class="audio-controls-row">
-          <button type="button" id="btn-audio-start" class="btn-primary full-width">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="10 8 16 12 10 16 10 8" fill="currentColor"></polygon></svg>
-            <span>Start Recording</span>
-          </button>
+          <button type="button" id="btn-audio-start" class="btn-primary full-width">Start Recording</button>
         </div>
-
-        <!-- Active Recording State Controls -->
         <div id="audio-recording-controls" class="audio-controls-row hidden">
-          <button type="button" id="btn-audio-pause" class="btn-secondary sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+          <button type="button" id="btn-audio-pause" class="btn-secondary">
             <span id="btn-audio-pause-label">Pause</span>
           </button>
-          <button type="button" id="btn-audio-stop" class="btn-danger sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
-            <span>Finish &amp; Review</span>
-          </button>
+          <button type="button" id="btn-audio-stop" class="btn-danger">Finish</button>
         </div>
-
-        <!-- Recorded / Review State Controls -->
         <div id="audio-review-controls" class="audio-controls-row hidden">
-          <button type="button" id="btn-audio-retake" class="btn-ghost sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
-            <span>Retake</span>
-          </button>
-          <button type="button" id="btn-audio-attach" class="btn-primary sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
-            <span>Attach to Drop</span>
-          </button>
+          <button type="button" id="btn-audio-retake" class="btn-secondary">Retake</button>
+          <button type="button" id="btn-audio-attach" class="btn-primary">Attach</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- Camera QR Scanner Modal -->
-  <div id="qr-scanner-modal" class="clean-modal" aria-hidden="true">
+  <div id="qr-scanner-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="Scan Drop QR" aria-hidden="true">
     <div class="modal-overlay" id="qr-modal-overlay"></div>
     <div class="modal-card qr-modal-card">
       <div class="modal-header">
-        <h3 class="modal-heading">Scan Drop QR</h3>
-        <button id="btn-close-qr-scanner" class="btn-modal-close">&times;</button>
+        <h3 class="modal-heading">Scan QR Code</h3>
+        <button type="button" id="btn-close-qr-scanner" class="btn-modal-close" aria-label="Close scanner">&times;</button>
       </div>
       <div class="modal-body qr-scanner-body">
         <div class="qr-viewfinder-wrapper">
@@ -641,296 +773,295 @@
             <div class="qr-corner bottom-right"></div>
           </div>
         </div>
-        <p class="qr-status-hint" id="qr-status-hint">Point camera at sender's QR code</p>
+        <p class="qr-status-hint" id="qr-status-hint">Point camera at the sender's QR code</p>
       </div>
     </div>
   </div>
 
-  <!-- Dedicated Vault History Modal -->
-  <div id="history-modal" class="clean-modal" aria-hidden="true">
+  <!-- Vault History Modal -->
+  <div id="history-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="Vault History" aria-hidden="true">
     <div class="modal-overlay" id="history-modal-overlay"></div>
     <div class="modal-card history-modal-card">
       <div class="modal-header">
-        <div class="history-title-wrap">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg>
+        <div class="modal-title-inline">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M10 12h4"></path></svg>
           <h3 class="modal-heading">Vault History</h3>
         </div>
-        <button id="btn-close-history" class="btn-modal-close">&times;</button>
+        <button type="button" id="btn-close-history" class="btn-modal-close" aria-label="Close history">&times;</button>
       </div>
-      
-      <!-- Filter Tabs -->
       <div class="history-filter-bar">
         <button type="button" class="history-filter-btn active" data-filter="all">All</button>
         <button type="button" class="history-filter-btn" data-filter="sent">Sent</button>
         <button type="button" class="history-filter-btn" data-filter="received">Received</button>
       </div>
-
       <div class="modal-body history-modal-body">
         <div id="history-list" class="history-cards-list"></div>
         <div id="history-empty" class="history-empty-state hidden">
-          <span class="empty-icon">🗂️</span>
-          <p class="empty-title">No drops in history</p>
-          <p class="empty-desc">Created and received drops will appear here</p>
+          <span class="empty-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+          </span>
+          <p class="empty-title">No drops yet</p>
+          <p class="empty-desc">Drops you send or open appear here on this device.</p>
         </div>
       </div>
-
       <div class="modal-footer history-footer">
-        <button type="button" id="btn-clear-history" class="btn-ghost text-danger sm">Clear Local History</button>
+        <button type="button" id="btn-clear-history" class="btn-ghost-danger sm">Clear local history</button>
       </div>
     </div>
   </div>
 
   <!-- Universal File & Image Inspector Modal -->
-  <div id="inspector-modal" class="clean-modal inspector-modal" aria-hidden="true">
+  <div id="inspector-modal" class="clean-modal inspector-modal" role="dialog" aria-modal="true" aria-label="File Inspector" aria-hidden="true">
     <div class="modal-overlay" id="inspector-modal-overlay"></div>
     <div class="modal-card inspector-modal-card">
       <div class="modal-header inspector-modal-header">
         <div class="inspector-title-wrap">
-          <span id="inspector-file-icon" class="inspector-file-icon">📄</span>
+          <span id="inspector-file-icon" class="inspector-file-icon"></span>
           <div class="inspector-meta-info">
             <h3 class="modal-heading inspector-file-name" id="inspector-file-name">filename.ext</h3>
             <div class="inspector-badge-row">
-              <span id="inspector-file-size" class="badge-pill sm-pill">0 KB</span>
-              <span id="inspector-file-type" class="badge-pill sm-pill secondary-pill">Type</span>
-              <span id="inspector-dim-badge" class="badge-pill sm-pill gold-pill hidden">0 x 0</span>
+              <span id="inspector-file-size" class="badge-pill sm-pill">0 B</span>
+              <span id="inspector-file-type" class="badge-pill sm-pill">File</span>
+              <span id="inspector-dim-badge" class="badge-pill sm-pill gold-pill hidden">0 × 0</span>
             </div>
           </div>
         </div>
         <div class="inspector-header-actions">
-          <button type="button" id="btn-inspector-copy" class="btn-ghost sm btn-inspector-action" title="Copy Content or Image">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          <button type="button" id="btn-inspector-copy" class="btn-secondary sm" title="Copy content">
             <span id="inspector-copy-label">Copy</span>
           </button>
-          <button type="button" id="btn-inspector-download" class="btn-primary sm btn-inspector-action" title="Download File">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            <span>Save</span>
-          </button>
-          <button type="button" id="btn-close-inspector" class="btn-modal-close" title="Close inspector">&times;</button>
+          <button type="button" id="btn-inspector-download" class="btn-primary sm" title="Save file">Save</button>
+          <button type="button" id="btn-close-inspector" class="btn-modal-close" aria-label="Close inspector">&times;</button>
         </div>
       </div>
-      <div class="modal-body inspector-modal-body" id="inspector-modal-body">
-        <!-- Content injected dynamically -->
-      </div>
+      <div class="modal-body inspector-modal-body" id="inspector-modal-body"></div>
       <div class="inspector-footer-bar" id="inspector-footer-bar">
         <div id="inspector-image-controls" class="inspector-toolbar-group hidden">
-          <button type="button" id="btn-zoom-out" class="btn-toolbar" title="Zoom Out">-</button>
+          <button type="button" id="btn-zoom-out" class="btn-toolbar" aria-label="Zoom out">−</button>
           <span id="inspector-zoom-level" class="toolbar-text">100%</span>
-          <button type="button" id="btn-zoom-in" class="btn-toolbar" title="Zoom In">+</button>
-          <button type="button" id="btn-zoom-reset" class="btn-toolbar" title="Reset Zoom">Fit</button>
+          <button type="button" id="btn-zoom-in" class="btn-toolbar" aria-label="Zoom in">+</button>
+          <button type="button" id="btn-zoom-reset" class="btn-toolbar">Fit</button>
         </div>
         <div id="inspector-code-stats" class="inspector-toolbar-group hidden">
           <span id="inspector-line-count" class="toolbar-text">0 lines</span>
-          <span class="footer-dot">•</span>
+          <span class="footer-sep">·</span>
           <span id="inspector-char-count" class="toolbar-text">0 chars</span>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- About App & What's New Info Modal -->
-  <div id="info-modal" class="clean-modal" aria-hidden="true">
+  <!-- About & Changelog Info Modal -->
+  <div id="info-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="About and What's New" aria-hidden="true">
     <div class="modal-overlay" id="info-modal-overlay"></div>
     <div class="modal-card info-modal-card">
-      <div class="modal-header info-modal-header">
-        <div class="info-header-title-wrap">
-          <div class="info-brand-pill">
-            <span class="info-brand-logo">drop</span>
-            <span class="info-brand-dot"></span>
-          </div>
-          <span class="info-modal-title">System &amp; Features</span>
+      <div class="modal-header">
+        <div class="modal-title-inline">
+          <span class="brand-mark sm" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+          </span>
+          <h3 class="modal-heading">About Drop</h3>
         </div>
-        <button type="button" id="btn-close-info" class="btn-modal-close" title="Close" aria-label="Close">&times;</button>
+        <button type="button" id="btn-close-info" class="btn-modal-close" aria-label="Close">&times;</button>
       </div>
 
-      <!-- Segmented Pill Switcher between 'About App' and 'What\'s New' -->
-      <div class="info-segmented-tabs">
-        <button type="button" id="tab-info-about" class="info-pill-btn active" data-tab="about">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-          <span>About App</span>
-        </button>
-        <button type="button" id="tab-info-changelog" class="info-pill-btn" data-tab="changelog">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path></svg>
+      <div class="info-segmented-tabs" role="tablist">
+        <button type="button" id="tab-info-about" class="info-pill-btn active" role="tab" data-tab="about">Features</button>
+        <button type="button" id="tab-info-changelog" class="info-pill-btn" role="tab" data-tab="changelog">
           <span>What's New</span>
-          <span class="changelog-badge-new">v2.0.2</span>
+          <span class="changelog-badge-new" id="info-new-badge">v2.2.0</span>
         </button>
       </div>
 
       <div class="modal-body info-modal-body">
-        <!-- TAB 1: About App (All Functionalities) -->
         <div id="info-tab-about" class="info-tab-content active">
-          <div class="about-hero-card">
-            <h4 class="about-hero-title">The Frictionless File &amp; Text Drop</h4>
-            <p class="about-hero-desc">
-              High-speed, ephemeral, zero-knowledge encrypted sharing between phones, laptops, and terminal agents without logins or clutter.
-            </p>
-          </div>
+          <p class="about-lead">Fast, ephemeral, zero-knowledge file and text transfer across phones, laptops, and AI agents — no accounts required.</p>
 
           <div class="features-grid">
             <div class="feature-card">
-              <div class="feature-icon" style="color: #38bdf8; background: rgba(56, 189, 248, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              <div class="feature-icon blue">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
               </div>
               <div class="feature-detail">
-                <h5>Instant 4-Char PIN &amp; Vanity URLs</h5>
-                <p>Drop anything and receive an easy 4-character code (e.g. <code>#ABCD</code>) with instant QR codes and direct links (<code>/ABCD</code>).</p>
+                <h5>4-Char Codes &amp; QR</h5>
+                <p>Share short vanity codes, direct links, or crisp QR codes for instant pairing.</p>
               </div>
             </div>
 
             <div class="feature-card">
-              <div class="feature-icon" style="color: #10b981; background: rgba(16, 185, 129, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              <div class="feature-icon amber">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
               </div>
               <div class="feature-detail">
-                <h5>In-Browser Inspector &amp; Lightbox</h5>
-                <p>Inspect full-resolution photos with zoom/pan, preview syntax-highlighted code with line numbers, and stream media without downloading.</p>
+                <h5>Zero-Knowledge E2EE</h5>
+                <p>Client-side AES-256-GCM encryption. Keys stay strictly inside <code>#key=</code>.</p>
               </div>
             </div>
 
             <div class="feature-card">
-              <div class="feature-icon" style="color: #8b5cf6; background: rgba(139, 92, 246, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="9" x2="15" y2="15"></line><line x1="15" y1="9" x2="9" y2="15"></line></svg>
+              <div class="feature-icon green">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path></svg>
               </div>
               <div class="feature-detail">
-                <h5>Zero-Knowledge Client E2EE</h5>
-                <p>Military-grade AES-256-GCM encryption in your browser. Keys stay in URL fragments (<code>#key=...</code>) and never touch server storage.</p>
+                <h5>Direct LAN WebRTC</h5>
+                <p>Peer-to-peer transfer on local Wi-Fi bypasses the cloud for max speed.</p>
               </div>
             </div>
 
             <div class="feature-card">
-              <div class="feature-icon" style="color: #ec4899; background: rgba(236, 72, 153, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg>
+              <div class="feature-icon slate">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
               </div>
               <div class="feature-detail">
-                <h5>WebRTC Direct LAN P2P Mode</h5>
-                <p>Direct peer-to-peer device transfer bypassing the cloud for ultra-fast local network transfers up to 10 GB.</p>
+                <h5>Folders &amp; ZIP Bundle</h5>
+                <p>Keep nested directories intact and download everything in one ZIP.</p>
               </div>
             </div>
 
             <div class="feature-card">
-              <div class="feature-icon" style="color: #f59e0b; background: rgba(245, 158, 11, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+              <div class="feature-icon indigo">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
               </div>
               <div class="feature-detail">
-                <h5>Folder Hierarchy &amp; ZIP Bundler</h5>
-                <p>Drag whole directories with subfolders intact. Receivers can browse hierarchy or grab everything with one-click ZIP download.</p>
+                <h5>Built-in Inspector</h5>
+                <p>Zoomable image viewer, code preview with line numbers, and media playback.</p>
               </div>
             </div>
 
             <div class="feature-card">
-              <div class="feature-icon" style="color: #06b6d4; background: rgba(6, 182, 212, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              <div class="feature-icon red">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
               </div>
               <div class="feature-detail">
-                <h5>Native Android App &amp; Share Sheet</h5>
-                <p>Share directly from Android Gallery or Files apps, live camera QR viewfinder, and self-updating APK architecture.</p>
+                <h5>Burn &amp; Sender Control</h5>
+                <p>Atomic burn-after-read and sender-only deletion backed by Cloudflare D1.</p>
               </div>
             </div>
+          </div>
 
-            <div class="feature-card">
-              <div class="feature-icon" style="color: #ef4444; background: rgba(239, 68, 68, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-              </div>
-              <div class="feature-detail">
-                <h5>Sender-Only Deletion &amp; Auto-Expiry</h5>
-                <p>Custom TTLs (5m to 24h) and burn-after-reading. Only the original sender has permission to delete or revoke drops.</p>
-              </div>
-            </div>
+          <a href="/api/apk/latest" download="atmr-drop.apk" class="btn-secondary full-width web-only" style="margin-top: 14px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Download Android APK (<span id="info-apk-version">Latest</span>)</span>
+          </a>
 
-            <div class="feature-card">
-              <div class="feature-icon" style="color: #6366f1; background: rgba(99, 102, 241, 0.12);">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-              </div>
-              <div class="feature-detail">
-                <h5>AI Agent &amp; Terminal MCP Tools</h5>
-                <p>Automated Model Context Protocol (MCP) server and TypeScript SDK (<code>atmr-drop-client</code>) for agent workflows.</p>
-              </div>
+          <div class="native-version-row native-only">
+            <div>
+              <div class="native-ver-title">Android App Installed</div>
+              <div class="native-ver-sub">Signed production build • v<span id="info-native-ver">2.2.0</span></div>
             </div>
-
-            <!-- Direct APK Download Link for Android -->
-            <div style="margin-top: 14px; text-align: center;">
-              <a href="/api/apk/latest" download="atmr-drop.apk" target="_blank" class="btn-ghost full-width" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 10px 14px; font-size: 0.85rem; border-color: rgba(56, 189, 248, 0.25);">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                <span>Download Android APK Directly (<span id="info-apk-version">Latest</span>)</span>
-              </a>
-            </div>
+            <button type="button" id="btn-native-check-update" class="btn-secondary sm">Check</button>
           </div>
         </div>
 
-        <!-- TAB 2: What's New (Changelog) -->
         <div id="info-tab-changelog" class="info-tab-content">
           <div class="changelog-header-action-row">
             <div class="changelog-current-info">
-              <span class="changelog-current-label">Installed:</span>
-              <span class="changelog-current-badge">v<span id="info-current-ver">2.0.2</span></span>
+              <span class="changelog-current-label">Installed</span>
+              <span class="changelog-current-badge">v<span id="info-current-ver">2.2.0</span></span>
             </div>
-            <button type="button" id="btn-manual-check-update" class="btn-primary sm btn-update-action-trigger">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-              <span>Check for Updates</span>
-            </button>
+            <button type="button" id="btn-manual-check-update" class="btn-primary sm">Check for Updates</button>
           </div>
-          <div class="changelog-timeline" id="changelog-timeline-list">
-            <!-- Rendered dynamically from window.APP_CHANGELOG -->
-          </div>
+          <div class="changelog-timeline" id="changelog-timeline-list"></div>
         </div>
       </div>
     </div>
   </div>
 
   <!-- In-App Update Modal -->
-  <div id="update-modal" class="clean-modal" aria-hidden="true">
+  <div id="update-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="App Update" aria-hidden="true">
     <div class="modal-overlay" id="update-modal-overlay"></div>
     <div class="modal-card update-modal-card">
-      <div class="update-header-glow">
-        <div class="update-icon-circle">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-        </div>
+      <div class="update-icon-circle" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
       </div>
       <div class="update-text-center">
         <h3 class="update-heading" id="update-title">Update Available</h3>
-        <p class="update-sub" id="update-desc">A newer version of Drop is available.</p>
+        <p class="update-sub" id="update-desc">A newer version of Drop is ready to install.</p>
       </div>
       <div class="update-notes-container" id="update-notes-box">
-        <span class="update-notes-label">What's New:</span>
+        <span class="update-notes-label">Release notes</span>
         <p id="update-notes-text" class="update-notes-body"></p>
       </div>
 
-      <!-- In-Modal Download Progress Bar -->
-      <div id="modal-download-progress-container" class="upload-progress-container hidden" style="margin-top: 6px; margin-bottom: 8px;">
+      <div id="modal-download-progress-container" class="upload-progress-container hidden">
         <div class="upload-progress-header">
           <div class="upload-status-title-wrap">
-            <div class="upload-spinner"></div>
+            <span class="upload-spinner"></span>
             <span id="modal-download-status-text" class="upload-status-text">Downloading update...</span>
           </div>
           <span id="modal-download-percent-badge" class="upload-percent-badge">0%</span>
         </div>
         <div class="upload-progress-track">
-          <div id="modal-download-progress-bar" class="upload-progress-bar" style="width: 0%;">
-            <div class="progress-shimmer"></div>
-          </div>
+          <div id="modal-download-progress-bar" class="upload-progress-bar" style="width: 0%;"></div>
         </div>
         <div class="upload-progress-stats">
-          <span id="modal-download-bytes-text" class="upload-stat-left">0 MB / 0 MB</span>
-          <span id="modal-download-speed-text" class="upload-stat-right">0 KB/s</span>
+          <span id="modal-download-bytes-text">0 MB / 0 MB</span>
+          <span id="modal-download-speed-text">—</span>
         </div>
       </div>
 
       <div class="update-actions-stack">
-        <button type="button" id="btn-update-now" class="btn-primary full-width">
-          Update Now
-        </button>
-        <button type="button" id="btn-update-browser" class="btn-ghost full-width" style="display: flex; align-items: center; justify-content: center; gap: 8px;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-          <span>Download via Browser</span>
-        </button>
-        <button type="button" id="btn-update-later" class="btn-ghost full-width">
-          Later
-        </button>
+        <button type="button" id="btn-update-now" class="btn-primary full-width">Update Now</button>
+        <button type="button" id="btn-update-browser" class="btn-secondary full-width">Download in Browser</button>
+        <button type="button" id="btn-update-later" class="btn-ghost full-width">Later</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Developer API & Agent Key Modal -->
+  <div id="api-modal" class="clean-modal" role="dialog" aria-modal="true" aria-label="Developer API and Agent Keys" aria-hidden="true">
+    <div class="modal-overlay" id="api-modal-overlay"></div>
+    <div class="modal-card api-modal-card">
+      <div class="modal-header">
+        <div class="modal-title-inline">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+          <h3 class="modal-heading">Developer API</h3>
+        </div>
+        <button id="btn-api-close" class="btn-modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body api-modal-body">
+        <p class="api-modal-desc">Create an API key for scripts or AI agents (MCP) to send and fetch drops programmatically.</p>
+
+        <div id="api-key-active-box" class="api-key-active-box hidden">
+          <div class="api-key-box-top">
+            <span class="api-key-label">Active key</span>
+            <button id="btn-copy-api-key" type="button" class="composer-mini-btn accent">Copy</button>
+          </div>
+          <code id="api-key-display" class="api-key-code"></code>
+          <div class="api-key-meta-row">
+            <span id="api-key-rate-limit">120 req/min</span>
+            <button id="btn-revoke-api-key" type="button" class="composer-mini-btn danger">Revoke</button>
+          </div>
+        </div>
+
+        <div class="api-input-group">
+          <label for="input-api-key-name" class="api-input-label">Key label</label>
+          <input type="text" id="input-api-key-name" class="clean-input" placeholder="e.g. Local CLI Agent">
+        </div>
+
+        <button type="button" id="btn-generate-api-key" class="btn-primary full-width">Generate API Key</button>
+
+        <div class="api-curl-block">
+          <div class="api-curl-head">
+            <span class="api-curl-label">cURL example</span>
+            <button id="btn-copy-curl-example" type="button" class="composer-mini-btn">Copy</button>
+          </div>
+          <pre class="api-curl-pre" id="curl-code-snippet">curl -X POST https://drop.atmr.workers.dev/api/drop \
+  -H "Authorization: Bearer &lt;API_KEY&gt;" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Hello from agent!"}'</pre>
+        </div>
+
+        <div class="api-docs-row">
+          <button type="button" id="btn-view-api-docs" class="btn-secondary sm">REST API Docs</button>
+          <button type="button" id="btn-view-agent-spec" class="btn-secondary sm">AGENT.md Spec</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- Toast notifications -->
-  <div id="toast-container" class="toast-shelf"></div>
+  <div id="toast-container" class="toast-shelf" aria-live="polite" aria-atomic="true"></div>
 
   <!-- Scripts -->
   <script src="vendor/qrcode.js"></script>

@@ -80,9 +80,10 @@ async function testLiveProduction() {
   console.log('\n--- 3. Deleting Drop via MCP Server ---');
   const delResult = await sendRPC('tools/call', {
     name: 'drop_delete',
-    arguments: { pin: drop.code }
+    arguments: { pin: drop.code, uploadToken: drop.uploadToken }
   });
   console.log('MCP delete output:\n', delResult.content[0].text);
+  assert(!delResult.content[0].text.startsWith('Error:'), 'drop_delete must succeed');
 
   proc.kill();
   try {

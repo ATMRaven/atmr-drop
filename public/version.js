@@ -1,11 +1,69 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.0.40';
+window.APP_VERSION = '2.2.0';
 
 window.APP_CHANGELOG = [
   {
+    version: '2.2.0',
+    date: 'Dec 25, 2026',
+    isLatest: true,
+    badge: 'UI/UX Overhaul',
+    highlights: [
+      'Complete Swiss Minimalist Redesign: Zero-overflow header across 320px–1440px, unified text composer with quick Paste/Clear, single-line Folder/Photo/Voice controls, and calm Light/Dark themes synced to Android',
+      'Friction Removal & Custom Dialogs: Replaced all native browser confirm() dialogs with accessible in-app confirmation sheets, added desktop APK QR code popover, Save QR PNG export, and Zero-DB capacity meter',
+      'Hardened Android & CI/CD: Added @capacitor/browser, @capacitor/keyboard, @capacitor/network, and @capacitor/splash-screen, HTTPS-only network security config, SHA-256 APK update verification, and GitHub Actions secret-based release signing',
+      'Bug Fixes: Fixed Zero-DB share links inside native Android APK, matched chunk uploads by unique file ID instead of filename, restored clean SVG icons in About & Remote Input, and enabled live APK download speed telemetry'
+    ]
+  },
+  {
+    version: '2.1.0',
+    date: 'Nov 27, 2026',
+    isLatest: false,
+    badge: 'D1 + Sanity & UX',
+    highlights: [
+      'Cloudflare D1 + Sanity Asset Backbone: Migrated metadata to Cloudflare D1 SQLite (100x daily write headroom + atomic burn locks) and binary chunk streaming to Sanity CDN (100 GB free storage & bandwidth)',
+      'Swiss Light & Pro Graphite Themes: Designed a crisp Apple/Linear-inspired light mode default alongside an optional Graphite dark mode persisted across web and mobile status bar',
+      'Chunked E2EE v2 & Zero-Byte Support: Fixed multi-chunk AES-256-GCM encryption overhead, added inline passphrase unlock prompts when #key= is absent, and supported empty files seamlessly',
+      'Resilient Transfers & Android Share Fix: Added upload cancellation, automatic chunk retry backoff, object URL leak cleanup, native microphone permission bridge, and >10 MB Android Share Sheet streaming'
+    ]
+  },
+  {
+    version: '2.0.43',
+    date: 'Oct 1, 2026',
+    isLatest: false,
+    badge: 'SVG UI & Docs',
+    highlights: [
+      'Premium Vector SVG UI Overhaul: Removed all emojis across modals, badges, chips, toasts, and headers, upgrading to crisp Lucide vector SVGs with clean geometric alignment',
+      'External Browser Documentation: Integrated native browser intent launch for "View REST API Docs" and "View AGENT.md Spec", opening the external system browser seamlessly on mobile and desktop',
+      'Polished Edge Toast Feedback: Clean SVG toast icons and dynamic semantic status styling for operations, transfers, and updates'
+    ]
+  },
+  {
+    version: '2.0.42',
+    date: 'Oct 1, 2026',
+    isLatest: false,
+    badge: 'Mobile API Fix',
+    highlights: [
+      'Mobile APK API Key Resolution: Fixed relative URL resolution in native Android WebView ensuring 1-click API key generation and revocation connects to Cloudflare Workers edge seamlessly',
+      'Enhanced CORS Headers: Added X-API-Key to allowed CORS preflight headers on Cloudflare Worker',
+      'Authenticated Mobile Uploads: Automatic Bearer token header injection for faster drops with 120 req/min quota'
+    ]
+  },
+  {
+    version: '2.0.41',
+    date: 'Oct 1, 2026',
+    isLatest: false,
+    badge: 'API & MCP',
+    highlights: [
+      'Programmatic Developer API: Full REST API key system with Bearer/X-API-Key authentication, 120 req/min rate limits, and verification endpoints',
+      'In-App API Key Management: 1-click API key generation, clipboard copying, rate limit inspection, and revocation directly inside web and mobile app',
+      'Autonomous AI Agent Integration: Dedicated AGENT.md specification and enhanced Model Context Protocol (MCP) server for Antigravity, Cursor, and Claude Code',
+      'Automated In-App APK Self-Updater: Seamless native Android update packaging and Cloudflare KV edge streaming'
+    ]
+  },
+  {
     version: '2.0.40',
     date: 'Sep 15, 2026',
-    isLatest: true,
+    isLatest: false,
     badge: 'FEATURE',
     highlights: [
       'Direct Mobile APK Download: Prominent web app header download button and mobile banner delivering instant Android APK downloads without confusing PWA install hurdles',
@@ -177,3 +235,17 @@ window.APP_CHANGELOG = [
     ]
   }
 ];
+
+// Sanitize any zero-width / format characters that may have leaked in from generation.
+(function sanitizeChangelog() {
+  const ZERO_WIDTH = /[\u200B-\u200D\uFEFF\u2060]/g;
+  if (typeof window !== 'undefined' && Array.isArray(window.APP_CHANGELOG)) {
+    for (const entry of window.APP_CHANGELOG) {
+      if (Array.isArray(entry.highlights)) {
+        entry.highlights = entry.highlights.map((h) =>
+          typeof h === 'string' ? h.replace(ZERO_WIDTH, '') : h
+        );
+      }
+    }
+  }
+})();

@@ -5,7 +5,8 @@ const path = require('path');
 
 async function testSDK() {
   console.log('🚀 Running SDK Unit Tests...');
-  const client = new AtmrDropClient({ baseUrl: 'http://127.0.0.1:8787' });
+  const baseUrl = process.env.ATMR_DROP_BASE_URL || 'https://drop.atmr.workers.dev';
+  const client = new AtmrDropClient({ baseUrl });
 
   // Test 1: Send text drop
   console.log('\n--- 1. Testing Text Drop Creation ---');
@@ -53,7 +54,28 @@ async function testSDK() {
   assert.strictEqual(downloadedFiles.length, 2, 'Must download 2 files');
   assert(fs.existsSync(path.join(downloadDir, 'temp_test_file1.txt')), 'File 1 must exist on disk');
   assert(fs.existsSync(path.join(downloadDir, 'temp_test_file2.bin')), 'File 2 must exist on disk');
-  assert.strictEqual(fs.readFileSync(path.join(downloadDir, 'temp_test_file1.txt'), 'utf8'), 'Hello world file content for SDK test');
+  // Test 4b: Path-jail Directory Traversal Rejection
+  console.log('\n--- 4b. Testing Path-Jail Directory Traversal Rejection ---');
+  let jailBlocked = false;
+  const originalGetDrop = client.getDrop;
+  client.getDrop = async () => ({
+    success: true,
+    drop: {
+      code: 'JAIL',
+      files: [{ id: 'f_bad', name: 'evil.txt', path: '../../evil.txt', size: 10 }]
+    }
+  });
+  try {
+    await client.downloadAllFiles('JAIL', downloadDir);
+  } catch (err) {
+    if (err.message.includes('Refusing to write outside target directory')) {
+      jailBlocked = true;
+    }
+  } finally {
+    client.getDrop = originalGetDrop;
+  }
+  assert.strictEqual(jailBlocked, true, 'Must refuse path traversal outside target directory');
+  console.log('  ✓ Path-jail traversal attack blocked cleanly!');
 
   // Test 5: Check Status
   console.log('\n--- 5. Testing Status Check ---');

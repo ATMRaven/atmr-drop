@@ -20,6 +20,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.List;
 
 @CapacitorPlugin(name = "ApkInstaller")
@@ -76,6 +77,7 @@ public class ApkInstallerPlugin extends Plugin {
     @PluginMethod
     public void downloadAndInstall(PluginCall call) {
         String downloadUrl = call.getString("url");
+        String expectedSha256 = call.getString("sha256", "");
         if (downloadUrl == null || downloadUrl.isEmpty()) {
             call.reject("Download URL is required");
             return;
@@ -136,6 +138,7 @@ public class ApkInstallerPlugin extends Plugin {
 
                 is = conn.getInputStream();
                 fos = new FileOutputStream(apkFile);
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
 
                 byte[] buffer = new byte[16384];
                 long total = 0;
@@ -144,6 +147,7 @@ public class ApkInstallerPlugin extends Plugin {
 
                 while ((count = is.read(buffer)) != -1) {
                     total += count;
+                    digest.update(buffer, 0, count);
                     fos.write(buffer, 0, count);
 
                     long now = System.currentTimeMillis();
@@ -162,6 +166,21 @@ public class ApkInstallerPlugin extends Plugin {
                 fos.close();
                 is.close();
                 conn.disconnect();
+
+                // Verify APK integrity when server provides SHA-256
+                if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                    byte[] hashBytes = digest.digest();
+                    StringBuilder sb = new StringBuilder(hashBytes.length * 2);
+                    for (byte b : hashBytes) {
+                        sb.append(String.format("%02x", b));
+                    }
+                    String actualHex = sb.toString();
+                    if (!actualHex.equalsIgnoreCase(expectedSha256.trim())) {
+                        apkFile.delete();
+                        call.reject("CHECKSUM_MISMATCH: Downloaded APK integrity check failed.");
+                        return;
+                    }
+                }
 
                 // 3. Launch Package Installer on UI thread
                 launchInstaller(context, apkFile, call);

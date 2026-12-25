@@ -46,6 +46,63 @@ public class SendIntentPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public void readSharedFile(PluginCall call) {
+        String filePath = call.getString("filePath");
+        if (filePath == null || filePath.trim().isEmpty()) {
+            call.reject("filePath is required");
+            return;
+        }
+        long offset = call.getLong("offset", 0L);
+        int length = call.getInt("length", 2 * 1024 * 1024);
+        if (length <= 0 || length > 4 * 1024 * 1024) {
+            length = 2 * 1024 * 1024;
+        }
+        try {
+            Context context = getContext();
+            File target = new File(filePath).getCanonicalFile();
+            File extCache = context.getExternalCacheDir() != null ? context.getExternalCacheDir().getCanonicalFile() : null;
+            File intCache = context.getCacheDir().getCanonicalFile();
+            String targetPath = target.getPath();
+            boolean inAllowedDir = (extCache != null && targetPath.startsWith(extCache.getPath() + File.separator))
+                || targetPath.startsWith(intCache.getPath() + File.separator);
+            if (!inAllowedDir || !target.exists() || !target.isFile()) {
+                call.reject("Invalid or inaccessible shared file path");
+                return;
+            }
+            long totalSize = target.length();
+            if (offset < 0 || offset >= totalSize) {
+                JSObject empty = new JSObject();
+                empty.put("dataBase64", "");
+                empty.put("bytesRead", 0);
+                empty.put("totalSize", totalSize);
+                empty.put("eof", true);
+                call.resolve(empty);
+                return;
+            }
+            int toRead = (int) Math.min(length, totalSize - offset);
+            byte[] buf = new byte[toRead];
+            int bytesRead = 0;
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(target, "r")) {
+                raf.seek(offset);
+                while (bytesRead < toRead) {
+                    int n = raf.read(buf, bytesRead, toRead - bytesRead);
+                    if (n == -1) break;
+                    bytesRead += n;
+                }
+            }
+            String b64 = Base64.encodeToString(buf, 0, bytesRead, Base64.NO_WRAP);
+            JSObject ret = new JSObject();
+            ret.put("dataBase64", b64);
+            ret.put("bytesRead", bytesRead);
+            ret.put("totalSize", totalSize);
+            ret.put("eof", (offset + bytesRead) >= totalSize);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to read shared file: " + e.getMessage(), e);
+        }
+    }
+
     public void handleSendIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
@@ -160,9 +217,11 @@ public class SendIntentPlugin extends Plugin {
                     is.close();
                     return fileObj;
                 } else {
+                    String safeName = (name != null ? name : "shared_file").replaceAll("[/\\\\:*?\"<>|]", "_").trim();
+                    if (safeName.isEmpty()) safeName = "shared_file";
                     File cacheDir = context.getExternalCacheDir();
                     if (cacheDir == null) cacheDir = context.getCacheDir();
-                    File tempFile = new File(cacheDir, "shared_" + System.currentTimeMillis() + "_" + name);
+                    File tempFile = new File(cacheDir, "shared_" + System.currentTimeMillis() + "_" + safeName);
                     FileOutputStream fos = new FileOutputStream(tempFile);
                     byte[] buffer = new byte[32768];
                     int len;

@@ -1,10 +1,33 @@
 import { CreateDropRequest, DropMetadata, Env, FileEntry, WebRTCSignal, SystemStatusResponse } from './types';
+import { parseRangeHeader } from './range';
+import {
+  ChunkValidationError,
+  PayloadTooLargeError,
+  deleteSanityAssets,
+  getSanityConfig,
+  uploadBufferToSanity,
+  uploadStreamToSanity,
+} from './sanity';
+
+// Compile-time only: fails tsc if FixedLengthStream resolves to `any`. Emits no JS.
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type AssertFalse<T extends false> = T;
+export type _FixedLengthStreamNotAny = AssertFalse<IsAny<typeof FixedLengthStream>>;
+
+// Single source of truth for backend version
+const APP_VERSION = '2.2.0';
+
+// Storage thresholds & limits
+const MAX_CHUNK_SIZE = 24 * 1024 * 1024; // 24 MiB (25,165,824 bytes) server-enforced chunk ceiling
+const D1_INLINE_THRESHOLD_BYTES = 128 * 1024; // 128 KiB threshold for direct D1 inlining; larger files stream to Sanity CDN
+const BURN_GRACE_PERIOD_MS = 120_000;
 
 // CORS response helper
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, X-Deploy-Key, X-App-Version, Range, If-None-Match',
+  'Access-Control-Allow-Headers':
+    'Content-Type, Authorization, X-API-Key, X-Requested-With, X-Deploy-Key, X-App-Version, Range, If-None-Match, X-Upload-Token, X-Download-Token',
   'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length, ETag, X-Source',
   'Access-Control-Max-Age': '86400',
 };
@@ -14,41 +37,143 @@ const securityHeaders: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+  'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=()',
 };
 
 function jsonResponse(data: any, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  const defaultCache: Record<string, string> = status >= 400 ? { 'Cache-Control': 'no-store' } : {};
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json',
       ...corsHeaders,
       ...securityHeaders,
+      ...defaultCache,
       ...extraHeaders,
     },
   });
 }
 
-// Generate secure random 4-character alphanumeric PIN (36^4 = 1,679,616 combinations)
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (const b of bytes) out += b.toString(16).padStart(2, '0');
+  return out;
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!/^[0-9a-f]{64}$/.test(hex)) return null;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+async function sha256(input: string | ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+}
+
+async function issueUploadToken(): Promise<{ token: string; hash: string }> {
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const token = btoa(String.fromCharCode(...raw))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  return { token, hash: bytesToHex(await sha256(token)) };
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function verifyUploadToken(request: Request, drop: DropMetadata): Promise<boolean> {
+  const presented = request.headers.get('x-upload-token');
+  if (!presented || presented.length > 128 || !drop.uploadTokenHash) return false;
+  const expected = hexToBytes(drop.uploadTokenHash);
+  if (!expected) return false;
+  return timingSafeEqual(await sha256(presented), expected);
+}
+
+function generateDownloadToken(): string {
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  return bytesToHex(buf);
+}
+
+async function verifyDownloadToken(request: Request, drop: DropMetadata): Promise<boolean> {
+  const presented =
+    request.headers.get('x-download-token') ?? new URL(request.url).searchParams.get('dt');
+  if (!presented || !/^[0-9a-f]{64}$/.test(presented) || !drop.downloadTokenHash) return false;
+  const expected = hexToBytes(drop.downloadTokenHash);
+  if (!expected) return false;
+  return timingSafeEqual(await sha256(presented), expected);
+}
+
+// Single choke point for anything returned to clients
+function toPublicDrop(drop: DropMetadata) {
+  const {
+    uploadTokenHash: _u,
+    storageId: _s,
+    downloadTokenHash: _d,
+    files,
+    ...rest
+  } = drop;
+  return {
+    ...rest,
+    files: (files ?? []).map(({ inlineDataBase64: _i, ...f }) => f),
+  };
+}
+
+function toWellFormedName(s: string): string {
+  return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+}
+
+const SAFE_CONTENT_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i;
+const INLINE_SAFE_TYPE =
+  /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm)|audio\/(mpeg|ogg|wav|webm)|application\/pdf|text\/plain)$/i;
+
+function sanitizeContentType(type: string | undefined): string {
+  return type && type.length <= 127 && SAFE_CONTENT_TYPE.test(type) ? type : 'application/octet-stream';
+}
+
+const STORAGE_ID_RE = /^[0-9a-f]{32}$/;
+const FILE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export class MissingStorageIdError extends Error {
+  constructor(code: string) {
+    super(`Invariant violation: Drop ${code} missing mandatory 128-bit storageId`);
+    this.name = 'MissingStorageIdError';
+  }
+}
+
 function generatePin(length = 4): string {
   const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
+  const limit = 256 - (256 % chars.length); // 252 for 36 chars
   let pin = '';
-  for (let i = 0; i < length; i++) {
-    pin += chars[bytes[i] % chars.length];
+  while (pin.length < length) {
+    const bytes = new Uint8Array(length * 2);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < bytes.length && pin.length < length; i++) {
+      if (bytes[i] < limit) {
+        pin += chars[bytes[i] % chars.length];
+      }
+    }
   }
   return pin;
 }
 
-// Generate unique internal ID
 function generateId(): string {
-  return 'f_' + Math.random().toString(36).substring(2, 9) + Date.now().toString(36).substring(4);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return 'f_' + bytesToHex(bytes);
 }
 
-// Convert Base64 string to Uint8Array safely (for small metadata/legacy payloads)
 function base64ToUint8Array(base64: string): Uint8Array {
-  const cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+  let cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
+  cleanBase64 = cleanBase64.replace(/-/g, '+').replace(/_/g, '/').trim();
+  while (cleanBase64.length % 4) cleanBase64 += '=';
   const binaryString = atob(cleanBase64);
   const bytes = new Uint8Array(binaryString.length);
   for (let i = 0; i < binaryString.length; i++) {
@@ -57,43 +182,50 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
-// Global in-memory rate limiter protecting KV write quotas from bots/flooding
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.byteLength, i + chunkSize)));
+  }
+  return btoa(binary);
+}
+
+function evictOldest<K, V>(map: Map<K, V>, cap: number) {
+  if (map.size <= cap) return;
+  const excess = map.size - cap;
+  let removed = 0;
+  for (const k of map.keys()) {
+    map.delete(k);
+    if (++removed >= excess) break;
+  }
+}
+
 const dropCreationLimiter = new Map<string, { count: number; resetAt: number }>();
-function isDropRateLimited(ip: string): boolean {
+function isDropRateLimited(ip: string, maxPerMin = 30): boolean {
   const now = Date.now();
   const record = dropCreationLimiter.get(ip);
   if (!record || now > record.resetAt) {
     dropCreationLimiter.set(ip, { count: 1, resetAt: now + 60000 });
-    if (dropCreationLimiter.size > 1000) {
-      for (const [k, v] of dropCreationLimiter.entries()) {
-        if (now > v.resetAt) dropCreationLimiter.delete(k);
-      }
-    }
+    evictOldest(dropCreationLimiter, 1000);
     return false;
   }
-  if (record.count >= 20) {
-    return true;
-  }
+  if (record.count >= maxPerMin) return true;
   record.count++;
   return false;
 }
 
-// IP-based rate limiter for failed PIN lookups (protects drops from brute-force scanning)
 const pinFailureLimiter = new Map<string, { count: number; resetAt: number }>();
 function recordPinFailure(ip: string): boolean {
   const now = Date.now();
   const record = pinFailureLimiter.get(ip);
   if (!record || now > record.resetAt) {
     pinFailureLimiter.set(ip, { count: 1, resetAt: now + 60000 });
-    if (pinFailureLimiter.size > 1000) {
-      for (const [k, v] of pinFailureLimiter.entries()) {
-        if (now > v.resetAt) pinFailureLimiter.delete(k);
-      }
-    }
+    evictOldest(pinFailureLimiter, 1000);
     return false;
   }
   record.count++;
-  return record.count >= 30; // Block after 30 failed PIN lookups per minute
+  return record.count >= 30;
 }
 
 function isPinLookupBlocked(ip: string): boolean {
@@ -107,32 +239,6 @@ function isPinLookupBlocked(ip: string): boolean {
   return record.count >= 30;
 }
 
-// Helper: Parse HTTP Range header (RFC 7233 / RFC 9110) e.g. "bytes=0-1023"
-function parseRangeHeader(rangeHeader: string, totalSize: number): { start: number; end: number } | null {
-  const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/);
-  if (!match) return null;
-  let start = match[1] ? parseInt(match[1], 10) : NaN;
-  let end = match[2] ? parseInt(match[2], 10) : NaN;
-
-  if (isNaN(start) && isNaN(end)) return null;
-
-  if (isNaN(start)) {
-    // Suffix range: bytes=-500 (last 500 bytes)
-    start = Math.max(0, totalSize - end);
-    end = totalSize - 1;
-  } else if (isNaN(end)) {
-    // Open-ended range: bytes=500- (from 500 to end)
-    end = totalSize - 1;
-  }
-
-  if (start < 0 || start >= totalSize || end < start || end >= totalSize) {
-    return null;
-  }
-
-  return { start, end };
-}
-
-// Path & Filename Sanitizers
 function sanitizePath(rawPath?: string): string {
   if (!rawPath) return '';
   return rawPath
@@ -148,88 +254,313 @@ function sanitizeName(rawName?: string): string {
   return rawName.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 255);
 }
 
-// Global in-memory version cache to prevent GitHub API rate limits (60 req/hr) and KV read exhaustion
 let cachedVersionMeta: { data: any; expiry: number } | null = null;
+let lastLazyCleanupAt = 0;
 
-// --- CLOUDFLARE FREE PLAN SENTINEL & QUOTA METRICS ---
-interface DailyQuotaTracker {
-  date: string;
-  writes: number;
-  reads: number;
-  deletes: number;
-}
-
-let dailyQuota: DailyQuotaTracker = {
-  date: new Date().toISOString().slice(0, 10),
-  writes: 0,
-  reads: 0,
-  deletes: 0,
-};
-
-function trackQuota(type: 'write' | 'read' | 'delete', count = 1) {
-  const today = new Date().toISOString().slice(0, 10);
-  if (dailyQuota.date !== today) {
-    dailyQuota = { date: today, writes: 0, reads: 0, deletes: 0 };
+// --- D1 QUOTA & TELEMETRY COUNTERS ---
+async function recordQuotaMetrics(
+  env: Env,
+  deltas: {
+    rowsWritten?: number;
+    rowsRead?: number;
+    sanityUploads?: number;
+    sanityBytesStored?: number;
+    sanityDeletes?: number;
   }
-  if (type === 'write') dailyQuota.writes += count;
-  if (type === 'read') dailyQuota.reads += count;
-  if (type === 'delete') dailyQuota.deletes += count;
+) {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    await env.DB.prepare(
+      `INSERT INTO daily_quota (date, rows_written, rows_read, sanity_uploads, sanity_bytes_stored, sanity_deletes)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(date) DO UPDATE SET
+         rows_written = rows_written + excluded.rows_written,
+         rows_read = rows_read + excluded.rows_read,
+         sanity_uploads = sanity_uploads + excluded.sanity_uploads,
+         sanity_bytes_stored = sanity_bytes_stored + excluded.sanity_bytes_stored,
+         sanity_deletes = sanity_deletes + excluded.sanity_deletes`
+    )
+      .bind(
+        today,
+        deltas.rowsWritten || 0,
+        deltas.rowsRead || 0,
+        deltas.sanityUploads || 0,
+        deltas.sanityBytesStored || 0,
+        deltas.sanityDeletes || 0
+      )
+      .run();
+  } catch (err) {
+    console.warn('recordQuotaMetrics warning:', err);
+  }
 }
 
-function getShieldMode(): 'OPTIMAL' | 'ECO_SAVER' | 'EMERGENCY_P2P' {
-  if (dailyQuota.writes >= 850) return 'EMERGENCY_P2P';
-  if (dailyQuota.writes >= 500) return 'ECO_SAVER';
-  return 'OPTIMAL';
+// --- D1 DROP ROW MAPPER ---
+interface DropRow {
+  code: string;
+  storage_id: string;
+  created_at: number;
+  expires_at: number;
+  ttl_seconds: number;
+  burn_after_read: number;
+  retrieved_count: number;
+  picked_up_at: number | null;
+  burned: number;
+  burn_at: number | null;
+  text: string | null;
+  text_type: string;
+  is_encrypted: number;
+  creator: string;
+  upload_token_hash: string;
+  download_token_hash: string | null;
+  files_json: string;
 }
 
-// --- ZERO-WRITE EPHEMERAL PICKUP PROTOCOL ---
-// Eliminates redundant KV.put writes on non-burn drop pickups (cuts daily KV writes in half)
-const ephemeralPickupStore = new Map<string, number>();
-function recordEphemeralPickup(code: string, timestamp = Date.now()) {
-  ephemeralPickupStore.set(code, timestamp);
-  if (ephemeralPickupStore.size > 2000) {
-    const cutoff = Date.now() - 3600000;
-    for (const [k, v] of ephemeralPickupStore.entries()) {
-      if (v < cutoff) ephemeralPickupStore.delete(k);
+function rowToDrop(row: DropRow): DropMetadata {
+  let files: FileEntry[] = [];
+  try {
+    files = JSON.parse(row.files_json || '[]');
+  } catch (_) {}
+  return {
+    code: row.code,
+    storageId: row.storage_id,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    ttlSeconds: row.ttl_seconds,
+    burnAfterRead: row.burn_after_read === 1,
+    retrievedCount: row.retrieved_count || 0,
+    pickedUp: Boolean(row.picked_up_at) || (row.retrieved_count || 0) > 0,
+    pickedUpAt: row.picked_up_at ?? undefined,
+    burned: row.burned === 1,
+    burnAt: row.burn_at ?? undefined,
+    text: row.text ?? undefined,
+    textType: row.text_type || 'plain',
+    isEncrypted: row.is_encrypted === 1,
+    creator: row.creator || 'atmr',
+    uploadTokenHash: row.upload_token_hash,
+    downloadTokenHash: row.download_token_hash ?? undefined,
+    files,
+  };
+}
+
+function isDropExpired(drop: DropMetadata, now = Date.now()): boolean {
+  if (drop.burned) {
+    return Boolean(drop.burnAt && drop.burnAt <= now);
+  }
+  return drop.expiresAt <= now;
+}
+
+// --- AUTOMATIC EXPIRY & SANITY ASSET GARBAGE COLLECTOR ---
+async function purgeDropsByList(env: Env, targets: Array<{ code: string; storage_id: string }>): Promise<number> {
+  if (targets.length === 0) return 0;
+
+  const storageIds = targets.map((t) => t.storage_id).filter(Boolean);
+  const assetIds: string[] = [];
+
+  if (storageIds.length > 0) {
+    const placeholders = storageIds.map(() => '?').join(',');
+    const assetRows = await env.DB.prepare(
+      `SELECT sanity_asset_id FROM file_chunks WHERE storage_id IN (${placeholders}) AND sanity_asset_id IS NOT NULL`
+    )
+      .bind(...storageIds)
+      .all<{ sanity_asset_id: string }>();
+
+    for (const r of assetRows.results || []) {
+      if (r.sanity_asset_id) assetIds.push(r.sanity_asset_id);
     }
   }
-}
 
-function checkPickupStatus(code: string, drop: DropMetadata): { pickedUp: boolean; pickedUpAt?: number } {
-  const inMemory = ephemeralPickupStore.get(code);
-  if (inMemory) {
-    return { pickedUp: true, pickedUpAt: inMemory };
+  let deletedAssets = 0;
+  if (assetIds.length > 0) {
+    deletedAssets = await deleteSanityAssets(env, assetIds);
   }
-  if (drop.retrievedCount && drop.retrievedCount > 0) {
-    return { pickedUp: true, pickedUpAt: drop.pickedUpAt || drop.createdAt };
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const t of targets) {
+    stmts.push(env.DB.prepare('DELETE FROM file_chunks WHERE storage_id = ?').bind(t.storage_id));
+    stmts.push(env.DB.prepare('DELETE FROM file_meta WHERE storage_id = ?').bind(t.storage_id));
+    stmts.push(env.DB.prepare('DELETE FROM webrtc_signals WHERE code = ?').bind(t.code));
+    stmts.push(env.DB.prepare('DELETE FROM drops WHERE code = ?').bind(t.code));
   }
-  return { pickedUp: false };
+
+  if (stmts.length > 0) {
+    await env.DB.batch(stmts);
+  }
+
+  if (deletedAssets > 0 || targets.length > 0) {
+    await recordQuotaMetrics(env, {
+      rowsWritten: targets.length * 4,
+      sanityDeletes: deletedAssets,
+    });
+  }
+
+  return targets.length;
 }
 
-// --- WEBRTC SIGNAL WRITE BUDGETING ---
-// Strictly bounds mailbox writes per room to prevent rogue clients/bots from burning daily write quotas
-const signalWriteCounts = new Map<string, number>();
-function canWriteSignal(mailboxKey: string): boolean {
-  const count = signalWriteCounts.get(mailboxKey) || 0;
-  return count < 8; // Allow max 8 writes per room mailbox
+async function cleanupExpiredResources(env: Env, batchLimit = 25): Promise<{ dropsPurged: number; signalsPurged: number }> {
+  const now = Date.now();
+  const expiredDrops = await env.DB.prepare(
+    `SELECT code, storage_id FROM drops
+     WHERE expires_at <= ? OR (burned = 1 AND burn_at IS NOT NULL AND burn_at <= ?)
+     LIMIT ?`
+  )
+    .bind(now, now, batchLimit)
+    .all<{ code: string; storage_id: string }>();
+
+  const dropsPurged = await purgeDropsByList(env, expiredDrops.results || []);
+
+  const sigDel = await env.DB.prepare('DELETE FROM webrtc_signals WHERE expires_at <= ?').bind(now).run();
+  await env.DB.prepare('DELETE FROM api_keys WHERE expires_at IS NOT NULL AND expires_at <= ?').bind(now).run();
+
+  return {
+    dropsPurged,
+    signalsPurged: sigDel.meta?.changes || 0,
+  };
 }
 
-function recordSignalWrite(mailboxKey: string) {
-  const count = signalWriteCounts.get(mailboxKey) || 0;
-  signalWriteCounts.set(mailboxKey, count + 1);
-  if (signalWriteCounts.size > 2000) {
-    signalWriteCounts.clear();
+function maybeScheduleCleanup(env: Env, ctx: ExecutionContext) {
+  const now = Date.now();
+  if (now - lastLazyCleanupAt > 60_000) {
+    lastLazyCleanupAt = now;
+    ctx.waitUntil(
+      cleanupExpiredResources(env, 15).catch((err) => console.warn('Lazy cleanup warning:', err))
+    );
+  }
+}
+
+// --- PROGRAMMATIC API KEY AUTHENTICATION ---
+function generateApiKey(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return 'atmr_live_' + bytesToHex(bytes);
+}
+
+const apiKeyUsageLimiter = new Map<string, { count: number; resetAt: number }>();
+function isApiKeyRateLimited(keyHash: string, limit = 120): boolean {
+  const now = Date.now();
+  const record = apiKeyUsageLimiter.get(keyHash);
+  if (!record || now > record.resetAt) {
+    apiKeyUsageLimiter.set(keyHash, { count: 1, resetAt: now + 60000 });
+    evictOldest(apiKeyUsageLimiter, 2000);
+    return false;
+  }
+  if (record.count >= limit) return true;
+  record.count++;
+  return false;
+}
+
+function extractApiKeyFromRequest(request: Request): string {
+  let key = request.headers.get('X-API-Key') || '';
+  if (!key) {
+    const auth = request.headers.get('Authorization') || '';
+    if (auth.startsWith('Bearer ')) {
+      key = auth.substring(7).trim();
+    }
+  }
+  if (!key) {
+    const url = new URL(request.url);
+    key = url.searchParams.get('api_key') || '';
+  }
+  return key.trim();
+}
+
+async function validateApiKey(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContext
+): Promise<{
+  valid: boolean;
+  keyInfo?: {
+    name: string;
+    createdAt: number;
+    expiresAt: number | null;
+    tier: string;
+    rateLimit: number;
+    permissions: string[];
+  };
+  error?: string;
+}> {
+  const key = extractApiKeyFromRequest(request);
+  if (!key) return { valid: false };
+
+  if (!key.startsWith('atmr_live_')) {
+    return { valid: false, error: 'Invalid API key format. Expected prefix "atmr_live_"' };
+  }
+
+  try {
+    const keyHash = bytesToHex(await sha256(key));
+    const row = await env.DB.prepare(
+      'SELECT key_hash, name, created_at, expires_at, tier, rate_limit, permissions_json FROM api_keys WHERE key_hash = ?'
+    )
+      .bind(keyHash)
+      .first<{
+        key_hash: string;
+        name: string;
+        created_at: number;
+        expires_at: number | null;
+        tier: string;
+        rate_limit: number;
+        permissions_json: string;
+      }>();
+
+    if (!row) {
+      return { valid: false, error: 'API key not found, inactive, or revoked.' };
+    }
+    if (row.expires_at && Date.now() > row.expires_at) {
+      return { valid: false, error: 'API key has expired.' };
+    }
+
+    const limit = row.rate_limit || 120;
+    if (isApiKeyRateLimited(keyHash, limit)) {
+      return { valid: false, error: `API key rate limit exceeded. Limit is ${limit} req/min.` };
+    }
+
+    if (ctx) {
+      const now = Date.now();
+      ctx.waitUntil(
+        env.DB.prepare('UPDATE api_keys SET total_requests = total_requests + 1, last_used_at = ? WHERE key_hash = ?')
+          .bind(now, keyHash)
+          .run()
+          .catch(() => {})
+      );
+    }
+
+    let permissions: string[] = ['drop:create', 'drop:read', 'drop:delete', 'drop:upload'];
+    try {
+      permissions = JSON.parse(row.permissions_json);
+    } catch (_) {}
+
+    return {
+      valid: true,
+      keyInfo: {
+        name: row.name,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        tier: row.tier,
+        rateLimit: limit,
+        permissions,
+      },
+    };
+  } catch (err: any) {
+    return { valid: false, error: 'Failed to validate API key: ' + (err?.message || String(err)) };
   }
 }
 
 export default {
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(cleanupExpiredResources(env, 100));
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // Handle CORS preflight
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders });
+    }
+
+    // Trigger periodic opportunistic cleanup (at most once per minute per isolate)
+    if (pathname.startsWith('/api/')) {
+      maybeScheduleCleanup(env, ctx);
     }
 
     // WebRTC Signaling Routes
@@ -237,7 +568,7 @@ export default {
       const parts = pathname.split('/');
       const code = parts[3]?.trim().toUpperCase();
       if (request.method === 'POST') {
-        return handleWebRTCSendSignal(code, request, env);
+        return handleWebRTCSendSignal(code, request, env, ctx);
       }
       if (request.method === 'GET') {
         const forPeer = url.searchParams.get('for') || 'sender';
@@ -245,29 +576,218 @@ export default {
       }
     }
 
-    // Chunk upload route: PUT /api/drop/:code/file/:fileId/chunk/:chunkIndex or PUT /api/drop/:code/file/:fileId
-    if (pathname.startsWith('/api/drop/') && pathname.includes('/file/') && (request.method === 'PUT' || request.method === 'POST')) {
+    // Chunk upload and file completion routes
+    if (pathname.startsWith('/api/drop/') && (pathname.includes('/file/') || pathname.includes('/files/'))) {
       const clean = pathname.replace('/api/drop/', '');
       const parts = clean.split('/');
       const code = parts[0]?.trim().toUpperCase();
       const fileId = parts[2]?.trim();
-      const chunkIndex = parts[4] ? parseInt(parts[4], 10) : 0;
-      return handleUploadChunk(code, fileId, chunkIndex, request, env);
+      const actionOrChunk = parts[3]?.trim();
+      if (actionOrChunk === 'complete' && request.method === 'POST') {
+        return handleCompleteFile(code, fileId, request, env, ctx);
+      }
+      if (request.method === 'PUT' || request.method === 'POST') {
+        const chunkIndexRaw = actionOrChunk === 'chunk' ? parts[4] : parts[3];
+        const chunkIndex = chunkIndexRaw === undefined ? 0 : parseInt(chunkIndexRaw, 10);
+        if (Number.isNaN(chunkIndex)) {
+          return jsonResponse({ error: 'Invalid chunk index' }, 400);
+        }
+        return handleUploadChunk(code, fileId, chunkIndex, request, env, ctx);
+      }
     }
 
-    // API Routes
-    if (pathname === '/api/drop' && request.method === 'POST') {
+    // --- DEVELOPER API KEY MANAGEMENT ROUTES ---
+    if (pathname === '/api/keys/generate' && request.method === 'POST') {
       const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
-      if (isDropRateLimited(clientIp)) {
-        return jsonResponse({ error: 'Rate limit exceeded. Please wait a minute before creating more drops.' }, 429);
+      if (isDropRateLimited(`key:${clientIp}`, 12)) {
+        return jsonResponse({ error: 'API key generation rate limit exceeded. Please wait a minute.' }, 429);
       }
-      return handleCreateDrop(request, env);
+      try {
+        let body: any = {};
+        try {
+          body = await request.json();
+        } catch (_) {}
+        const name = (body.name || 'Developer Key').toString().slice(0, 100);
+        const expiresInDays = Number(body.expiresInDays) || 0;
+        const key = generateApiKey();
+        const keyHash = bytesToHex(await sha256(key));
+        const keyPrefix = key.slice(0, 16) + '...';
+        const now = Date.now();
+        const expiresAt = expiresInDays > 0 ? now + expiresInDays * 86400 * 1000 : null;
+        const permissions = ['drop:create', 'drop:read', 'drop:delete', 'drop:upload'];
+
+        await env.DB.prepare(
+          `INSERT INTO api_keys (key_hash, key_prefix, name, created_at, expires_at, tier, rate_limit, total_requests, permissions_json)
+           VALUES (?, ?, ?, ?, ?, 'developer', 120, 0, ?)`
+        )
+          .bind(keyHash, keyPrefix, name, now, expiresAt, JSON.stringify(permissions))
+          .run();
+
+        ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1 }));
+
+        return jsonResponse(
+          {
+            success: true,
+            message: 'API key generated successfully. Store this key safely.',
+            apiKey: key,
+            name,
+            createdAt: now,
+            expiresAt,
+            rateLimit: 120,
+            permissions,
+            headersExample: {
+              Authorization: `Bearer ${key}`,
+              'X-API-Key': key,
+            },
+            curlExample: `curl -X POST https://drop.atmr.workers.dev/api/drop -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" -d '{"text":"Hello from ATMR Drop API!"}'`,
+            documentationUrl: 'https://drop.atmr.workers.dev/api/docs',
+          },
+          201
+        );
+      } catch (err: any) {
+        return jsonResponse({ error: 'Failed to generate API key: ' + (err?.message || String(err)) }, 500);
+      }
+    }
+
+    if (pathname === '/api/keys/verify' && request.method === 'GET') {
+      const auth = await validateApiKey(request, env, ctx);
+      if (!auth.valid) {
+        return jsonResponse({ valid: false, error: auth.error || 'No API key provided' }, 401);
+      }
+      return jsonResponse({
+        valid: true,
+        keyInfo: auth.keyInfo,
+      });
+    }
+
+    if (pathname === '/api/keys/revoke' && request.method === 'DELETE') {
+      const targetKey = extractApiKeyFromRequest(request);
+      if (!targetKey.startsWith('atmr_live_')) {
+        return jsonResponse({ error: 'Invalid or missing API key in Authorization / X-API-Key header' }, 400);
+      }
+      const keyHash = bytesToHex(await sha256(targetKey));
+      await env.DB.prepare('DELETE FROM api_keys WHERE key_hash = ?').bind(keyHash).run();
+      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1 }));
+      return jsonResponse({ success: true, message: 'API key successfully revoked' });
+    }
+
+    if (pathname.startsWith('/api/keys/') && request.method === 'DELETE') {
+      const targetKey = pathname.replace('/api/keys/', '').trim();
+      if (!targetKey.startsWith('atmr_live_')) {
+        return jsonResponse({ error: 'Invalid API key format' }, 400);
+      }
+      const keyHash = bytesToHex(await sha256(targetKey));
+      await env.DB.prepare('DELETE FROM api_keys WHERE key_hash = ?').bind(keyHash).run();
+      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1 }));
+      return jsonResponse({ success: true, message: 'API key successfully revoked' });
+    }
+
+    // Interactive API Documentation endpoint
+    if (pathname === '/api/docs' || pathname === '/api/documentation' || pathname === '/docs') {
+      if ((request.headers.get('Accept')?.includes('text/html') || url.searchParams.get('format') === 'html') && env.ASSETS) {
+        const docsReq = new Request(new URL('/api-docs.html', request.url), request);
+        return env.ASSETS.fetch(docsReq);
+      }
+      return jsonResponse({
+        title: 'ATMR Drop Programmatic Developer API',
+        version: APP_VERSION,
+        baseUrl: 'https://drop.atmr.workers.dev',
+        storageBackbone: 'Cloudflare D1 (Metadata & ACID State) + Sanity CDN (Binary Streaming)',
+        authentication: {
+          type: 'Bearer Token or Header',
+          headerOptions: ['Authorization: Bearer atmr_live_...', 'X-API-Key: atmr_live_...'],
+          generationEndpoint: 'POST /api/keys/generate',
+        },
+        endpoints: [
+          {
+            path: 'POST /api/keys/generate',
+            description: 'Generate a new developer API key',
+            body: { name: 'string (optional)', expiresInDays: 'number (optional)' },
+            response: { success: true, apiKey: 'atmr_live_...', permissions: ['drop:create', 'drop:read', 'drop:delete', 'drop:upload'] },
+          },
+          {
+            path: 'GET /api/keys/verify',
+            description: 'Verify and check status of an API key',
+            headers: { Authorization: 'Bearer <API_KEY>' },
+          },
+          {
+            path: 'DELETE /api/keys/revoke',
+            description: 'Revoke an API key via header (recommended)',
+            headers: { Authorization: 'Bearer <API_KEY>' },
+          },
+          {
+            path: 'POST /api/drop',
+            description: 'Create a new text or file drop (returns X-Upload-Token once)',
+            headers: { Authorization: 'Bearer <API_KEY> (optional)' },
+            body: {
+              text: 'string (optional note, code, or URL)',
+              customPin: 'string (optional 4-character code, e.g. "CODE")',
+              ttlSeconds: 'number (60 to 86400, default: 600)',
+              burnAfterRead: 'boolean (default: false)',
+              isEncrypted: 'boolean (default: false)',
+              files: 'array of FileEntry (optional for inline <=128KB or chunked uploads)',
+            },
+          },
+          {
+            path: 'PUT /api/drop/:code/file/:fileId/chunk/:chunkIndex',
+            description: 'Stream raw binary chunk (up to 24 MiB) directly to Sanity CDN backbone',
+            headers: { 'X-Upload-Token': '<uploadToken>' },
+          },
+          {
+            path: 'POST /api/drop/:code/file/:fileId/complete',
+            description: 'Verify all uploaded chunks and finalize multi-chunk file metadata in D1',
+            headers: { 'X-Upload-Token': '<uploadToken>' },
+          },
+          {
+            path: 'GET /api/drop/:code',
+            description: 'Retrieve metadata and content of an existing drop by 4-char PIN (use ?peek=true to inspect without burning)',
+          },
+          {
+            path: 'GET /api/file/:code/:fileId',
+            description: 'Stream or download individual file attachment binary (RFC 9110 Range supported)',
+            params: { download: 'true | false', dt: 'downloadToken for burnAfterRead drops' },
+          },
+          {
+            path: 'DELETE /api/drop/:code',
+            description: 'Immediately wipe a drop and purge all Sanity CDN assets',
+            headers: { 'X-Upload-Token': '<uploadToken>' },
+          },
+        ],
+        agentIntegration: 'See /AGENT.md or MCP server in mcp-server/',
+      });
+    }
+
+    if ((pathname === '/AGENT.md' || pathname === '/agent.md' || pathname === '/agent') && env.ASSETS) {
+      if (request.headers.get('Accept')?.includes('text/html') || url.searchParams.get('format') === 'html') {
+        const specReq = new Request(new URL('/agent-spec.html', request.url), request);
+        return env.ASSETS.fetch(specReq);
+      }
+      const rawReq = new Request(new URL('/AGENT.md', request.url), request);
+      return env.ASSETS.fetch(rawReq);
+    }
+
+    // Core Drop API Routes
+    if (pathname === '/api/drop' && request.method === 'POST') {
+      const auth = await validateApiKey(request, env, ctx);
+      if (auth.error) {
+        return jsonResponse({ error: auth.error }, 401);
+      }
+      if (!auth.valid) {
+        const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+        if (isDropRateLimited(clientIp, 30)) {
+          return jsonResponse(
+            { error: 'Rate limit exceeded. Please wait a minute before creating more drops or authenticate with an API key.' },
+            429
+          );
+        }
+      }
+      return handleCreateDrop(request, env, ctx);
     }
 
     if (pathname.startsWith('/api/drop/') && request.method === 'GET') {
       const code = pathname.replace('/api/drop/', '').trim().toUpperCase();
       const isPeek = url.searchParams.get('peek') === 'true';
-      return handleGetDrop(code, isPeek, request, env);
+      return handleGetDrop(code, isPeek, request, env, ctx);
     }
 
     if (pathname.startsWith('/api/file/') && request.method === 'GET') {
@@ -280,74 +800,128 @@ export default {
 
     if (pathname.startsWith('/api/drop/') && request.method === 'DELETE') {
       const code = pathname.replace('/api/drop/', '').trim().toUpperCase();
-      return handleDeleteDrop(code, env);
+      return handleDeleteDrop(code, request, env, ctx);
     }
 
-    // Database APK binary upload route (authenticated for CI/CD)
+    // Authenticated APK binary upload route -> stored on Sanity CDN + indexed in D1 app_releases
     if (pathname === '/api/apk/upload' && request.method === 'POST') {
-      const deployKey = request.headers.get('X-Deploy-Key') || url.searchParams.get('key');
-      if (deployKey !== 'atmr_drop_deploy_key_2026') {
-        return jsonResponse({ error: 'Unauthorized: Invalid deploy key' }, 401);
+      const expectedKey = env.APK_DEPLOY_KEY;
+      if (!expectedKey) {
+        return jsonResponse({ error: 'Server misconfiguration: APK_DEPLOY_KEY secret not set' }, 500);
+      }
+      const deployKey = request.headers.get('X-Deploy-Key') || '';
+      const a = await sha256(deployKey);
+      const b = await sha256(expectedKey);
+      if (!deployKey || !timingSafeEqual(a, b)) {
+        return jsonResponse({ error: 'Unauthorized: Invalid or missing X-Deploy-Key header' }, 401);
       }
 
       try {
-        const version = url.searchParams.get('version') || request.headers.get('X-App-Version') || 'latest';
-        const buffer = await request.arrayBuffer();
+        const version = (url.searchParams.get('version') || request.headers.get('X-App-Version') || APP_VERSION)
+          .replace(/^v/, '')
+          .trim();
+        const buffer = new Uint8Array(await request.arrayBuffer());
         if (!buffer || buffer.byteLength === 0) {
           return jsonResponse({ error: 'Empty binary payload' }, 400);
         }
 
-        // Store APK binary directly in Cloudflare KV Database (overwriting & replacing previous version)
-        await env.ATMR_DROP_KV.put('latest_apk_binary', buffer);
-        
+        const hashHex = bytesToHex(await sha256(buffer));
+        const asset = await uploadBufferToSanity(env, buffer, `atmr-drop-v${version}.apk`);
+
         const rawNotes = url.searchParams.get('notes');
-        let decodedNotes: string | undefined = undefined;
+        let decodedNotes: string | null = null;
         if (rawNotes) {
           try {
             decodedNotes = decodeURIComponent(rawNotes);
-          } catch (e) {
+          } catch (_) {
             decodedNotes = rawNotes;
           }
         }
 
-        await env.ATMR_DROP_KV.put('latest_apk_meta', JSON.stringify({
-          version: version.replace(/^v/, '').trim(),
-          size: buffer.byteLength,
-          uploadedAt: Date.now(),
-          notes: decodedNotes,
-        }));
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO app_releases (version, size, notes, sanity_asset_id, sanity_url, sha256, uploaded_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(version, buffer.byteLength, decodedNotes, asset.assetId, asset.url, hashHex, now)
+          .run();
+
+        // Keep only the latest 2 APK builds on Sanity so old builds don't accumulate
+        const oldRows = await env.DB.prepare(
+          'SELECT id, sanity_asset_id FROM app_releases ORDER BY id DESC LIMIT -1 OFFSET 2'
+        ).all<{ id: number; sanity_asset_id: string }>();
+
+        if (oldRows.results && oldRows.results.length > 0) {
+          await deleteSanityAssets(
+            env,
+            oldRows.results.map((r) => r.sanity_asset_id)
+          );
+          const ids = oldRows.results.map((r) => r.id);
+          await env.DB.prepare(`DELETE FROM app_releases WHERE id IN (${ids.map(() => '?').join(',')})`)
+            .bind(...ids)
+            .run();
+        }
+
+        cachedVersionMeta = null;
+        ctx.waitUntil(
+          recordQuotaMetrics(env, {
+            rowsWritten: 2,
+            sanityUploads: 1,
+            sanityBytesStored: buffer.byteLength,
+          })
+        );
 
         return jsonResponse({
           success: true,
-          message: 'APK stored in KV database. Previous version replaced.',
+          message: 'APK uploaded to Sanity CDN and registered in Cloudflare D1.',
           version,
           size: buffer.byteLength,
+          sha256: hashHex,
         });
       } catch (err: any) {
-        return jsonResponse({ error: 'Failed to store APK in database: ' + (err.message || String(err)) }, 500);
+        return jsonResponse({ error: 'Failed to store APK release: ' + (err?.message || String(err)) }, 500);
       }
     }
 
-    // Dedicated in-app APK streaming route: reads directly from KV Database with fallback
+    // Dedicated in-app APK streaming route: streams from Sanity CDN via D1 metadata with Range support + GitHub fallback
     if (pathname === '/api/apk/latest' || pathname === '/api/apk') {
       try {
-        // 1. Try reading directly from KV Database
-        const kvBinary = await env.ATMR_DROP_KV.get('latest_apk_binary', { type: 'arrayBuffer' });
-        if (kvBinary && kvBinary.byteLength > 0) {
-          return new Response(kvBinary, {
-            status: 200,
-            headers: {
+        const rel = await env.DB.prepare(
+          'SELECT version, size, sanity_url, sha256 FROM app_releases ORDER BY id DESC LIMIT 1'
+        ).first<{ version: string; size: number; sanity_url: string; sha256: string | null }>();
+
+        if (rel?.sanity_url) {
+          const rangeHeader = request.headers.get('Range');
+          const upstreamHeaders: Record<string, string> = {};
+          if (rangeHeader) upstreamHeaders['Range'] = rangeHeader;
+
+          const upstream = await fetch(rel.sanity_url, {
+            method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+            headers: upstreamHeaders,
+          });
+
+          if (upstream.ok || upstream.status === 206) {
+            const headers: Record<string, string> = {
               ...corsHeaders,
               'Content-Type': 'application/vnd.android.package-archive',
               'Content-Disposition': 'attachment; filename="atmr-drop.apk"',
-              'Content-Length': String(kvBinary.byteLength),
+              'Accept-Ranges': 'bytes',
               'Cache-Control': 'public, max-age=60',
-              'X-Source': 'Cloudflare-KV-Database',
-            },
-          });
+              'X-Source': 'Sanity-CDN-D1',
+            };
+            const cl = upstream.headers.get('content-length') || String(rel.size);
+            if (cl) headers['Content-Length'] = cl;
+            const cr = upstream.headers.get('content-range');
+            if (cr) headers['Content-Range'] = cr;
+
+            return new Response(request.method === 'HEAD' ? null : upstream.body, {
+              status: upstream.status,
+              headers,
+            });
+          }
         }
 
-        // 2. Secondary fallback: Stream from GitHub Releases
+        // Secondary fallback: Stream from GitHub Releases
         let downloadUrl = 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk';
         try {
           const ghRes = await fetch('https://api.github.com/repos/ATMRaven/atmr-drop/releases/latest', {
@@ -356,20 +930,20 @@ export default {
           if (ghRes.ok) {
             const ghData: any = await ghRes.json();
             const asset = ghData.assets?.find((a: any) => a.name.endsWith('.apk'));
-            if (asset && asset.browser_download_url) {
-              downloadUrl = asset.browser_download_url;
-            }
+            if (asset?.browser_download_url) downloadUrl = asset.browser_download_url;
           }
-        } catch (e) {}
+        } catch (_) {}
 
         const apkRes = await fetch(downloadUrl, {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
           headers: { 'User-Agent': 'atmr-drop-android-client' },
         });
-
-        if (!apkRes.ok || !apkRes.body) {
-          return new Response('APK binary unavailable on both database and GitHub releases', { status: 502, headers: corsHeaders });
+        if (!apkRes.ok) {
+          return new Response('APK binary unavailable on both D1/Sanity and GitHub releases', {
+            status: 502,
+            headers: corsHeaders,
+          });
         }
-
         const headers: Record<string, string> = {
           ...corsHeaders,
           'Content-Type': 'application/vnd.android.package-archive',
@@ -379,57 +953,167 @@ export default {
         };
         const cl = apkRes.headers.get('content-length');
         if (cl) headers['Content-Length'] = cl;
-
-        return new Response(apkRes.body, {
-          status: 200,
-          headers,
-        });
+        return new Response(request.method === 'HEAD' ? null : apkRes.body, { status: 200, headers });
       } catch (err: any) {
-        return new Response('Error streaming APK: ' + (err.message || String(err)), { status: 500, headers: corsHeaders });
+        return new Response('Error streaming APK: ' + (err?.message || String(err)), {
+          status: 500,
+          headers: corsHeaders,
+        });
       }
     }
 
-    // Version check endpoint: checks database metadata first with 1-hour in-memory & edge caching
+    // Dedicated Private GitHub Release Asset Proxy / Client Distribution Route
+    if (pathname.startsWith('/dl/')) {
+      const slug = pathname.slice(4).trim();
+      if (!slug) {
+        return jsonResponse({ error: 'Download token or slug required' }, 400);
+      }
+
+      const token = env.GITHUB_TOKEN;
+      if (!token) {
+        return jsonResponse({ error: 'Server misconfiguration: GITHUB_TOKEN missing' }, 500);
+      }
+
+      let assetConfig: {
+        repo: string;
+        assetId?: string | number;
+        tag?: string;
+        fileName?: string;
+      } | null = null;
+
+      try {
+        const dlRow = await env.DB.prepare('SELECT config_json FROM dl_links WHERE slug = ?')
+          .bind(slug)
+          .first<{ config_json: string }>();
+        if (dlRow?.config_json) {
+          assetConfig = JSON.parse(dlRow.config_json);
+        }
+      } catch (_) {}
+
+      if (!assetConfig) {
+        const lowerSlug = slug.toLowerCase();
+        if (
+          lowerSlug === 'sig-marches-publics' ||
+          lowerSlug === 'marches-publics' ||
+          lowerSlug === 'secret-token' ||
+          lowerSlug === 'setup' ||
+          lowerSlug === 'latest'
+        ) {
+          assetConfig = {
+            repo: 'ATMRaven/gestion-marches-publics',
+            tag: 'v1.0.0',
+            fileName: 'Gestion_Marches_Publics_Setup_1.0.0.exe',
+          };
+        }
+      }
+
+      if (!assetConfig) {
+        return jsonResponse({ error: 'Invalid or expired download link' }, 404);
+      }
+
+      try {
+        let targetAssetId = assetConfig.assetId;
+        if (!targetAssetId) {
+          const tagUrl = assetConfig.tag
+            ? `https://api.github.com/repos/${assetConfig.repo}/releases/tags/${assetConfig.tag}`
+            : `https://api.github.com/repos/${assetConfig.repo}/releases/latest`;
+          const relRes = await fetch(tagUrl, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'User-Agent': 'atmr-drop-client-portal',
+              Accept: 'application/vnd.github.v3+json',
+            },
+          });
+          if (!relRes.ok) {
+            return jsonResponse({ error: `Release not found on GitHub (${relRes.status})` }, 404);
+          }
+          const relData: any = await relRes.json();
+          const targetAsset = assetConfig.fileName
+            ? relData.assets?.find((a: any) => a.name === assetConfig.fileName)
+            : relData.assets?.[0];
+          if (!targetAsset) {
+            return jsonResponse({ error: 'Release asset not found' }, 404);
+          }
+          targetAssetId = targetAsset.id;
+        }
+
+        const ghAssetUrl = `https://api.github.com/repos/${assetConfig.repo}/releases/assets/${targetAssetId}`;
+        const ghRes = await fetch(ghAssetUrl, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/octet-stream',
+            'User-Agent': 'atmr-drop-client-portal',
+          },
+          redirect: 'manual',
+        });
+
+        const redirectUrl = ghRes.headers.get('location');
+        if (redirectUrl && (ghRes.status === 302 || ghRes.status === 301 || ghRes.status === 307)) {
+          return Response.redirect(redirectUrl, 302);
+        }
+
+        if (ghRes.ok && ghRes.body) {
+          const headers: Record<string, string> = {
+            ...corsHeaders,
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${assetConfig.fileName || 'installer.exe'}"`,
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'X-Source': 'GitHub-Release-Proxy',
+          };
+          const cl = ghRes.headers.get('content-length');
+          if (cl) headers['Content-Length'] = cl;
+          return new Response(ghRes.body, { status: 200, headers });
+        }
+
+        return jsonResponse({ error: 'Failed to retrieve asset from GitHub', status: ghRes.status }, 502);
+      } catch (err: any) {
+        return jsonResponse(
+          { error: 'Internal gateway error during download resolution', details: err?.message || String(err) },
+          500
+        );
+      }
+    }
+
+    // Version check endpoint: D1 app_releases first, GitHub fallback
     if (pathname === '/api/version') {
       const now = Date.now();
       if (cachedVersionMeta && now < cachedVersionMeta.expiry) {
         return jsonResponse(cachedVersionMeta.data, 200, {
-          'Cache-Control': 'public, max-age=300, s-maxage=3600',
+          'Cache-Control': 'public, max-age=120, s-maxage=300',
           'X-Cache': 'HIT-Worker-Memory',
         });
       }
 
       try {
-        let kvMeta: any = null;
-        try {
-          const metaStr = await env.ATMR_DROP_KV.get('latest_apk_meta');
-          if (metaStr) kvMeta = JSON.parse(metaStr);
-        } catch (e) {}
+        const dbRel = await env.DB.prepare(
+          'SELECT version, size, notes, sha256, uploaded_at FROM app_releases ORDER BY id DESC LIMIT 1'
+        ).first<{ version: string; size: number; notes: string | null; sha256: string | null; uploaded_at: number }>();
 
         let ghTag = '';
         let ghNotes = '';
         let ghAssetUrl = '';
         let ghPage = '';
-
-        try {
-          const ghRes = await fetch('https://api.github.com/repos/ATMRaven/atmr-drop/releases/latest', {
-            headers: { 'User-Agent': 'atmr-drop-worker' },
-          });
-          if (ghRes.ok) {
-            const ghData: any = await ghRes.json();
-            ghTag = (ghData.tag_name || '').replace(/^v/, '').trim();
-            ghNotes = ghData.body || '';
-            ghAssetUrl = ghData.assets?.[0]?.browser_download_url || '';
-            ghPage = ghData.html_url || '';
-          }
-        } catch (e) {}
-
-        const APP_FALLBACK_VERSION = '2.0.40';
-        const effectiveVersion = kvMeta?.version || ghTag || APP_FALLBACK_VERSION;
-        let cleanNotes = kvMeta?.notes || ghNotes;
-        if (!cleanNotes || cleanNotes.includes('The Daily Drop') || cleanNotes.includes('Published by') || cleanNotes.includes('Zero-list KV') || cleanNotes.includes('Status Bar')) {
-          cleanNotes = '• Direct Mobile APK Download: Instant Android APK downloads directly from the web app header and banner\n• Voice Audio Recorder: Record microphone voice notes with animated waveform and one-tap drop attachment\n• Hardened Storage Permissions: Multi-permission runtime checks, indestructible app-specific download storage fallback, and settings link';
+        if (!dbRel) {
+          try {
+            const ghRes = await fetch('https://api.github.com/repos/ATMRaven/atmr-drop/releases/latest', {
+              headers: { 'User-Agent': 'atmr-drop-worker' },
+            });
+            if (ghRes.ok) {
+              const ghData: any = await ghRes.json();
+              ghTag = (ghData.tag_name || '').replace(/^v/, '').trim();
+              ghNotes = ghData.body || '';
+              ghAssetUrl = ghData.assets?.[0]?.browser_download_url || '';
+              ghPage = ghData.html_url || '';
+            }
+          } catch (_) {}
         }
+
+        const effectiveVersion = dbRel?.version || ghTag || APP_VERSION;
+        const defaultNotes =
+          '• Cloudflare D1 + Sanity CDN Backbone: 100x higher daily write quota with ACID burn protection and streaming file delivery\n' +
+          '• Chunked E2EE v2 + Missing-Key Recovery: End-to-end encrypted multi-chunk large files and inline decryption prompt\n' +
+          '• Flagship Apple-Grade UI/UX & Native Android Fixes: Adaptive Light/Dark theme, shared >10MB file fix, and resumable APK updates';
 
         const versionPayload = {
           version: effectiveVersion,
@@ -437,54 +1121,46 @@ export default {
           fallbackUrl: ghAssetUrl || 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk',
           releasePage: ghPage || 'https://github.com/ATMRaven/atmr-drop/releases/latest',
           mandatory: false,
-          releaseNotes: cleanNotes,
-          source: kvMeta ? 'database' : 'github',
+          size: dbRel?.size || null,
+          sha256: dbRel?.sha256 || null,
+          releaseNotes: dbRel?.notes || ghNotes || defaultNotes,
+          source: dbRel ? 'd1-sanity' : 'github',
         };
 
-        // Cache for 1 hour
-        cachedVersionMeta = {
-          data: versionPayload,
-          expiry: now + 3600 * 1000,
-        };
-
+        cachedVersionMeta = { data: versionPayload, expiry: now + 300_000 };
         return jsonResponse(versionPayload, 200, {
-          'Cache-Control': 'public, max-age=300, s-maxage=3600',
+          'Cache-Control': 'public, max-age=120, s-maxage=300',
           'X-Cache': 'MISS-Origin',
         });
-      } catch (e) {}
+      } catch (_) {}
 
-      const fallbackPayload = {
-        version: '2.0.40',
-        downloadUrl: '/api/apk/latest',
-        fallbackUrl: 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk',
-        releasePage: 'https://github.com/ATMRaven/atmr-drop/releases/latest',
-        mandatory: false,
-        releaseNotes: '• Direct Mobile APK Download: Instant Android APK downloads directly from the web app header and banner\n• Voice Audio Recorder: Record microphone voice notes with animated waveform and one-tap drop attachment\n• Hardened Storage Permissions: Multi-permission runtime checks, indestructible app-specific download storage fallback, and settings link',
-      };
-
-      cachedVersionMeta = {
-        data: fallbackPayload,
-        expiry: now + 300 * 1000,
-      };
-
-      return jsonResponse(fallbackPayload, 200, {
-        'Cache-Control': 'public, max-age=300',
-        'X-Cache': 'FALLBACK',
-      });
+      return jsonResponse(
+        {
+          version: APP_VERSION,
+          downloadUrl: '/api/apk/latest',
+          fallbackUrl: 'https://github.com/ATMRaven/atmr-drop/releases/latest/download/atmr-drop.apk',
+          releasePage: 'https://github.com/ATMRaven/atmr-drop/releases/latest',
+          mandatory: false,
+          releaseNotes: 'Cloudflare D1 + Sanity CDN release',
+        },
+        200,
+        { 'Cache-Control': 'public, max-age=60', 'X-Cache': 'FALLBACK' }
+      );
     }
 
-    // API Index / Discovery endpoint
     if (pathname === '/api' || pathname === '/api/') {
       return jsonResponse({
         service: 'THE DAILY DROP API',
-        version: '2.0.0',
+        version: APP_VERSION,
         creator: 'atmr',
+        backbone: 'Cloudflare D1 + Sanity Asset CDN',
         endpoints: {
-          'POST /api/drop': 'Create a new encrypted wire drop metadata (custom 4-char PIN, E2EE flag, files manifest)',
-          'PUT /api/drop/:code/file/:fileId/chunk/:chunkIndex': 'Stream raw binary chunk for a file attachment (24 MB chunks)',
+          'POST /api/drop': 'Create a new wire drop metadata (custom 4-char PIN, E2EE flag, files manifest)',
+          'PUT /api/drop/:code/file/:fileId/chunk/:chunkIndex': 'Stream binary chunk (up to 24 MiB) to Sanity CDN',
+          'POST /api/drop/:code/file/:fileId/complete': 'Commit authoritative multi-chunk metadata in D1',
           'GET /api/drop/:code': 'Retrieve drop metadata and active files manifest by 4-character PIN code',
-          'GET /api/file/:code/:fileId': 'Stream or download individual file attachment binary',
-          'DELETE /api/drop/:code': 'Manually delete/revoke drop from KV before expiry',
+          'GET /api/file/:code/:fileId': 'Stream or download individual file attachment binary (HTTP 206 Range)',
+          'DELETE /api/drop/:code': 'Manually delete/revoke drop and purge Sanity CDN assets',
           'POST /api/webrtc/:code/signal': 'Send WebRTC SDP offer, answer, or ICE candidate for direct P2P transfer',
           'GET /api/webrtc/:code/signal': 'Poll WebRTC signals for direct P2P connection',
           'GET /api/health': 'Health check status',
@@ -493,25 +1169,46 @@ export default {
       });
     }
 
-    // Health check endpoint
     if (pathname === '/api/health') {
-      return jsonResponse({ status: 'ok', app: 'atmr-drop', creator: 'atmr', timestamp: Date.now() });
+      let dbOk = false;
+      try {
+        await env.DB.prepare('SELECT 1').first();
+        dbOk = true;
+      } catch (_) {}
+      const sanityCfg = getSanityConfig(env);
+      return jsonResponse({
+        status: dbOk ? 'ok' : 'degraded',
+        app: 'atmr-drop',
+        version: APP_VERSION,
+        creator: 'atmr',
+        d1: dbOk,
+        sanity: Boolean(sanityCfg.token),
+        timestamp: Date.now(),
+      });
     }
 
-    // Comprehensive backend diagnostics & telemetry endpoint
     if (pathname === '/api/system/status' || pathname === '/api/status') {
+      const sanityCfg = getSanityConfig(env);
       const response: SystemStatusResponse = {
         status: 'healthy',
         service: 'THE DAILY DROP API',
-        version: '2.0.0',
+        version: APP_VERSION,
         timestamp: Date.now(),
         cfColo: (request as any).cf?.colo || 'local',
+        storageArchitecture: {
+          metadataDatabase: 'Cloudflare D1 (SQLite Edge)',
+          binaryStorage: 'Sanity Asset CDN + D1 Inline (<128KB)',
+          sanityConfigured: Boolean(sanityCfg.token),
+          d1Configured: Boolean(env.DB),
+        },
         features: {
           zeroKnowledgeE2EE: true,
+          chunkedE2EEv2: true,
           webRTCDataChannels: true,
           directionalMailboxes: true,
           resumableRangeRequests: true,
-          zeroListKVArchitecture: true,
+          acidD1Transactions: true,
+          sanityBackboneStreaming: Boolean(sanityCfg.token),
           deltaSignaling: true,
           bruteForceProtection: true,
           zeroKvHashDrops: true,
@@ -522,70 +1219,123 @@ export default {
           minDropTtlSeconds: 60,
           maxFilesPerDrop: 500,
           maxTextPayloadBytes: 512000,
-          chunkSizeBytes: 25165824, // 24 MB chunks (KV max 25MB)
+          chunkSizeBytes: MAX_CHUNK_SIZE,
+          d1InlineThresholdBytes: D1_INLINE_THRESHOLD_BYTES,
         },
       };
-      return jsonResponse(response, 200, {
-        'Cache-Control': 'no-cache, no-store',
-      });
+      return jsonResponse(response, 200, { 'Cache-Control': 'no-cache, no-store' });
     }
 
-    // Live Free Plan Quota Sentinel & Budget Monitor
     if (pathname === '/api/system/quota') {
-      const FREE_TIER_WRITE_LIMIT = 1000;
-      const FREE_TIER_READ_LIMIT = 100000;
-      const writesUsed = dailyQuota.writes;
-      const readsUsed = dailyQuota.reads;
-      const remainingWrites = Math.max(0, FREE_TIER_WRITE_LIMIT - writesUsed);
-      const shieldMode = getShieldMode();
+      const today = new Date().toISOString().slice(0, 10);
+      const FREE_D1_WRITE_LIMIT = 100_000;
+      const FREE_D1_READ_LIMIT = 5_000_000;
+      const FREE_SANITY_STORAGE_BYTES = 100 * 1024 * 1024 * 1024; // 100 GB
 
-      return jsonResponse({
-        status: 'active',
-        shieldMode,
-        quota: {
-          dailyWrites: {
-            limit: FREE_TIER_WRITE_LIMIT,
-            estimatedUsed: writesUsed,
-            remaining: remainingWrites,
-            usagePercent: parseFloat(((writesUsed / FREE_TIER_WRITE_LIMIT) * 100).toFixed(1)),
+      let quotaRow: {
+        rows_written: number;
+        rows_read: number;
+        sanity_uploads: number;
+        sanity_bytes_stored: number;
+        sanity_deletes: number;
+      } | null = null;
+      let activeStats: { activeDrops: number; activeChunks: number; activeBytes: number } | null = null;
+
+      try {
+        const now = Date.now();
+        quotaRow = await env.DB.prepare(
+          'SELECT rows_written, rows_read, sanity_uploads, sanity_bytes_stored, sanity_deletes FROM daily_quota WHERE date = ?'
+        )
+          .bind(today)
+          .first();
+
+        const dropsCount = await env.DB.prepare('SELECT COUNT(*) as cnt FROM drops WHERE expires_at > ? AND burned = 0')
+          .bind(now)
+          .first<{ cnt: number }>();
+        const chunksAgg = await env.DB.prepare(
+          'SELECT COUNT(*) as cnt, COALESCE(SUM(size), 0) as totalBytes FROM file_chunks WHERE expires_at > ? AND sanity_asset_id IS NOT NULL'
+        )
+          .bind(now)
+          .first<{ cnt: number; totalBytes: number }>();
+
+        activeStats = {
+          activeDrops: dropsCount?.cnt || 0,
+          activeChunks: chunksAgg?.cnt || 0,
+          activeBytes: chunksAgg?.totalBytes || 0,
+        };
+      } catch (_) {}
+
+      const writesUsed = quotaRow?.rows_written || 0;
+      const readsUsed = quotaRow?.rows_read || 0;
+      const remainingWrites = Math.max(0, FREE_D1_WRITE_LIMIT - writesUsed);
+      const shieldMode =
+        writesUsed >= 85_000 ? 'EMERGENCY_P2P' : writesUsed >= 50_000 ? 'ECO_SAVER' : 'OPTIMAL';
+
+      return jsonResponse(
+        {
+          status: 'active',
+          engine: 'Cloudflare D1 + Sanity CDN',
+          shieldMode,
+          quota: {
+            dailyWrites: {
+              limit: FREE_D1_WRITE_LIMIT,
+              estimatedUsed: writesUsed,
+              remaining: remainingWrites,
+              usagePercent: parseFloat(((writesUsed / FREE_D1_WRITE_LIMIT) * 100).toFixed(3)),
+            },
+            dailyReads: {
+              limit: FREE_D1_READ_LIMIT,
+              estimatedUsed: readsUsed,
+              usagePercent: parseFloat(((readsUsed / FREE_D1_READ_LIMIT) * 100).toFixed(4)),
+            },
+            sanityStorage: {
+              limitBytes: FREE_SANITY_STORAGE_BYTES,
+              activeBytes: activeStats?.activeBytes || 0,
+              activeAssets: activeStats?.activeChunks || 0,
+              uploadsToday: quotaRow?.sanity_uploads || 0,
+              deletesToday: quotaRow?.sanity_deletes || 0,
+              usagePercent: parseFloat((((activeStats?.activeBytes || 0) / FREE_SANITY_STORAGE_BYTES) * 100).toFixed(4)),
+            },
+            activeDrops: activeStats?.activeDrops || 0,
           },
-          dailyReads: {
-            limit: FREE_TIER_READ_LIMIT,
-            estimatedUsed: readsUsed,
-            usagePercent: parseFloat(((readsUsed / FREE_TIER_READ_LIMIT) * 100).toFixed(2)),
+          utilitiesActive: {
+            acidD1BurnGuard: true,
+            sanityStreamingProxy: Boolean(env.SANITY_API_TOKEN),
+            cronGarbageCollector: true,
+            signalWriteBudgeting: true,
+            deltaSignaling: true,
+            rangePartialContent: true,
+            bruteForceProtection: true,
+            zeroKvHashDrops: true,
+            clientGzipStreaming: true,
+            chunkSize24MB: true,
           },
+          savingsMultiplier: '100x daily writes vs KV + 100 GB Sanity CDN binary storage',
         },
-        utilitiesActive: {
-          zeroWritePickup: true,
-          edgeCacheShield: true,
-          signalWriteBudgeting: true,
-          deltaSignaling: true,
-          rangePartialContent: true,
-          bruteForceProtection: true,
-          zeroKvHashDrops: true,
-          clientGzipStreaming: true,
-          chunkSize24MB: true,
-        },
-        savingsMultiplier: '3.8x more transfers per day on Free Plan',
-      }, 200, {
-        'Cache-Control': 'no-cache, no-store',
-      });
+        200,
+        { 'Cache-Control': 'no-cache, no-store' }
+      );
     }
 
-    // Clean routes for the visual performance & quota impact dashboard
     if ((pathname === '/metrics' || pathname === '/comparison' || pathname === '/stats') && env.ASSETS) {
-      const metricsReq = new Request(new URL('/metrics.html', request.url), request);
-      return env.ASSETS.fetch(metricsReq);
+      return env.ASSETS.fetch(new Request(new URL('/metrics.html', request.url), request));
     }
 
-    // Check if the route is a direct drop link like /1234 or /A4G4
+    if ((pathname === '/type' || pathname.startsWith('/type/')) && env.ASSETS) {
+      const parts = pathname.split('/').filter(Boolean);
+      if (parts.length >= 2) {
+        const subPin = parts[1].toUpperCase();
+        const extraSearch = url.search ? '&' + url.search.slice(1) : '';
+        return Response.redirect(`${url.origin}/type?pin=${subPin}${extraSearch}`, 302);
+      }
+      return env.ASSETS.fetch(new Request(new URL('/type.html', request.url), request));
+    }
+
     const codeMatch = pathname.match(/^\/([a-zA-Z0-9]{4})$/);
     if (codeMatch && env.ASSETS) {
-      const indexReq = new Request(new URL('/', request.url), request);
-      return env.ASSETS.fetch(indexReq);
+      return env.ASSETS.fetch(new Request(new URL('/', request.url), request));
     }
 
-    // Fallback to static assets
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }
@@ -595,7 +1345,7 @@ export default {
 };
 
 // Handler: Create Drop
-async function handleCreateDrop(request: Request, env: Env): Promise<Response> {
+async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   try {
     let body: CreateDropRequest;
     try {
@@ -604,99 +1354,136 @@ async function handleCreateDrop(request: Request, env: Env): Promise<Response> {
       return jsonResponse({ error: 'Malformed JSON payload', details: e?.message || String(e) }, 400);
     }
 
-    // Quota Shield Mode: If nearing 850 writes, enforce P2P direct transfer for larger files
-    if (getShieldMode() === 'EMERGENCY_P2P') {
-      if (body.files && body.files.some((f) => f.size > 1024 * 1024)) {
-        return jsonResponse(
-          {
-            error:
-              'Daily free-tier storage capacity protection active (>=85% writes). Please use Direct P2P transfer or wait until daily quota resets at midnight UTC.',
-          },
-          429
-        );
-      }
-    }
-
-    // Security Limits: max 500 files and max 500KB text
     if (body.files && body.files.length > 500) {
       return jsonResponse({ error: 'Exceeded maximum file limit of 500 files per drop.' }, 400);
+    }
+    if (body.files && body.files.some((f) => f.chunkCount && f.chunkCount > 500)) {
+      return jsonResponse({ error: 'Exceeded maximum chunk count limit of 500 chunks per file.' }, 400);
     }
     if (body.text && body.text.length > 500 * 1024) {
       return jsonResponse({ error: 'Text payload exceeds maximum limit of 500 KB.' }, 400);
     }
 
+    const now = Date.now();
     const rawTtl = typeof body.ttlSeconds === 'number' ? body.ttlSeconds : 600;
-    // Bound TTL between 60s (1 min) and 86400s (24 hours)
     const ttlSeconds = Math.max(60, Math.min(86400, Math.floor(rawTtl)));
+    const expiresAt = now + ttlSeconds * 1000;
     const burnAfterRead = Boolean(body.burnAfterRead);
     const isEncrypted = Boolean(body.isEncrypted);
 
-    let code = '';
+    // Validate client-provided file IDs upfront before doing any storage work
+    for (const f of body.files || []) {
+      if (f.id !== undefined && !FILE_ID_RE.test(f.id)) {
+        return jsonResponse({ error: 'Invalid file ID format; must match /^[A-Za-z0-9_-]{1,64}$/' }, 400);
+      }
+    }
 
-    // Handle Custom Memorable 4-Character PIN if requested
+    let code = '';
     if (body.customPin) {
       const sanitized = body.customPin.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
       if (sanitized.length !== 4) {
         return jsonResponse({ error: 'Custom PIN must be exactly 4 alphanumeric characters (A-Z, 0-9).' }, 400);
       }
-      trackQuota('read');
-      const existing = await env.ATMR_DROP_KV.get(`drop:${sanitized}`);
+
+      const existing = await env.DB.prepare(
+        'SELECT code, storage_id, expires_at, burned, burn_at FROM drops WHERE code = ?'
+      )
+        .bind(sanitized)
+        .first<{ code: string; storage_id: string; expires_at: number; burned: number; burn_at: number | null }>();
+
       if (existing) {
-        return jsonResponse({ error: `PIN "${sanitized}" is already taken by another active drop. Please choose a different PIN.` }, 409);
+        const expired = existing.burned === 1 ? Boolean(existing.burn_at && existing.burn_at <= now) : existing.expires_at <= now;
+        if (!expired) {
+          return jsonResponse(
+            { error: `PIN "${sanitized}" is already taken by another active drop. Please choose a different PIN.` },
+            409
+          );
+        }
+        await purgeDropsByList(env, [{ code: existing.code, storage_id: existing.storage_id }]);
       }
       code = sanitized;
     } else {
-      // Find an available unique 4-character PIN (from 1,679,616 combinations)
-      let attempts = 0;
-      while (attempts < 15) {
+      for (let attempt = 0; attempt < 15; attempt++) {
         const candidate = generatePin(4);
-        trackQuota('read');
-        const existing = await env.ATMR_DROP_KV.get(`drop:${candidate}`);
+        const existing = await env.DB.prepare(
+          'SELECT code, storage_id, expires_at, burned, burn_at FROM drops WHERE code = ?'
+        )
+          .bind(candidate)
+          .first<{ code: string; storage_id: string; expires_at: number; burned: number; burn_at: number | null }>();
+
         if (!existing) {
           code = candidate;
           break;
         }
-        attempts++;
+        const expired = existing.burned === 1 ? Boolean(existing.burn_at && existing.burn_at <= now) : existing.expires_at <= now;
+        if (expired) {
+          await purgeDropsByList(env, [{ code: existing.code, storage_id: existing.storage_id }]);
+          code = candidate;
+          break;
+        }
       }
       if (!code) {
         code = generatePin(4);
       }
     }
 
-    const now = Date.now();
-    const expiresAt = now + ttlSeconds * 1000;
-    const fileEntries: FileEntry[] = [];
+    const storageId = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+    const { token: uploadToken, hash: uploadTokenHash } = await issueUploadToken();
 
-    // Process file manifests with sanitization
+    const fileEntries: FileEntry[] = [];
+    const dbStmts: D1PreparedStatement[] = [];
+    let sanityUploads = 0;
+    let sanityBytes = 0;
+
     for (const f of body.files || []) {
       const fileId = f.id || generateId();
-      const chunkCount = f.chunkCount || 1;
-      const chunkSize = f.chunkSize || 24 * 1024 * 1024; // 24 MB default chunk size
-      const kvKey = `file:${code}:${fileId}:chunk:0`;
+      let chunkCount = f.chunkCount || 1;
+      let chunkSize = f.chunkSize || MAX_CHUNK_SIZE;
       const safeName = sanitizeName(f.name);
       const safePath = sanitizePath(f.path);
-      let inlineDataBase64: string | undefined = undefined;
+      const safeType = f.type || 'application/octet-stream';
+      let storageBackend: 'd1-inline' | 'sanity-cdn' = 'sanity-cdn';
 
-      // Zero-write inlining: small files (<2MB) are packed directly into the drop metadata
-      const rawBase64 = f.inlineDataBase64 || f.dataBase64;
-      if (rawBase64 && f.size <= 2 * 1024 * 1024) {
-        inlineDataBase64 = rawBase64;
-      } else if (rawBase64) {
-        // Larger legacy base64 files write to dedicated KV key
+      const rawBase64 = f.inlineDataBase64 ?? f.dataBase64;
+      if (rawBase64 !== undefined) {
+        let fileBytes: Uint8Array;
         try {
-          const fileBytes = base64ToUint8Array(rawBase64);
-          trackQuota('write');
-          await env.ATMR_DROP_KV.put(kvKey, fileBytes, {
-            expirationTtl: ttlSeconds,
-            metadata: {
-              name: safeName,
-              path: safePath,
-              type: f.type || 'application/octet-stream',
-              size: f.size,
-              compressed: f.compressed,
-            },
-          });
-        } catch (e) {}
+          fileBytes = rawBase64.length === 0 ? new Uint8Array(0) : base64ToUint8Array(rawBase64);
+        } catch (_) {
+          return jsonResponse({ error: `Invalid base64 payload for file ${safeName}` }, 400);
+        }
+
+        chunkCount = 1;
+        chunkSize = fileBytes.byteLength;
+
+        if (fileBytes.byteLength <= D1_INLINE_THRESHOLD_BYTES) {
+          storageBackend = 'd1-inline';
+          const normalizedB64 = fileBytes.byteLength === 0 ? '' : uint8ArrayToBase64(fileBytes);
+          dbStmts.push(
+            env.DB.prepare(
+              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, inline_b64, expires_at, created_at)
+               VALUES (?, ?, 0, ?, ?, ?, ?)`
+            ).bind(storageId, fileId, fileBytes.byteLength, normalizedB64, expiresAt, now)
+          );
+        } else {
+          storageBackend = 'sanity-cdn';
+          const asset = await uploadBufferToSanity(env, fileBytes, `${storageId}_${fileId}_0.bin`);
+          sanityUploads++;
+          sanityBytes += asset.size;
+          dbStmts.push(
+            env.DB.prepare(
+              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, expires_at, created_at)
+               VALUES (?, ?, 0, ?, ?, ?, ?, ?)`
+            ).bind(storageId, fileId, asset.size, asset.assetId, asset.url, expiresAt, now)
+          );
+        }
+
+        dbStmts.push(
+          env.DB.prepare(
+            `INSERT INTO file_meta (storage_id, file_id, total_size, chunk_size, chunk_count, finalized)
+             VALUES (?, ?, ?, ?, 1, 1)`
+          ).bind(storageId, fileId, fileBytes.byteLength, fileBytes.byteLength)
+        );
       }
 
       fileEntries.push({
@@ -704,174 +1491,379 @@ async function handleCreateDrop(request: Request, env: Env): Promise<Response> {
         name: safeName,
         path: safePath,
         size: f.size,
-        type: f.type || 'application/octet-stream',
+        type: safeType,
         chunkCount,
         chunkSize,
-        kvKey: inlineDataBase64 ? undefined : kvKey,
-        inlineDataBase64,
+        e2eeMode: f.e2eeMode,
+        storageBackend,
         compressed: f.compressed,
       });
     }
 
-    const etag = `W/"drop-${code}-0-${expiresAt}"`;
-    const metadata: DropMetadata = {
+    const insertDropStmt = env.DB.prepare(
+      `INSERT INTO drops (
+        code, storage_id, created_at, expires_at, ttl_seconds, burn_after_read,
+        retrieved_count, burned, text, text_type, is_encrypted, creator, upload_token_hash, files_json
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 'atmr', ?, ?)`
+    ).bind(
       code,
-      createdAt: now,
+      storageId,
+      now,
       expiresAt,
       ttlSeconds,
-      burnAfterRead,
-      retrievedCount: 0,
-      text: body.text,
-      textType: body.textType || 'plain',
-      isEncrypted,
-      files: fileEntries,
-      creator: 'atmr',
-      etag,
-    };
+      burnAfterRead ? 1 : 0,
+      body.text ?? null,
+      body.textType || 'plain',
+      isEncrypted ? 1 : 0,
+      uploadTokenHash,
+      JSON.stringify(fileEntries)
+    );
 
-    // Save drop metadata in KV with exact expiration TTL
-    trackQuota('write');
-    await env.ATMR_DROP_KV.put(`drop:${code}`, JSON.stringify(metadata), {
-      expirationTtl: ttlSeconds,
-    });
+    await env.DB.batch([insertDropStmt, ...dbStmts]);
 
-    const host = request.headers.get('host') || '';
+    ctx.waitUntil(
+      recordQuotaMetrics(env, {
+        rowsWritten: 1 + dbStmts.length,
+        sanityUploads,
+        sanityBytesStored: sanityBytes,
+      })
+    );
+
+    const host = request.headers.get('host') || 'drop.atmr.workers.dev';
     const protocol = host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : 'https';
     const directUrl = `${protocol}://${host}/${code}`;
+    const etag = `W/"drop-${code}-0-w-${expiresAt}"`;
 
     return jsonResponse(
       {
         success: true,
         code,
+        pin: code,
+        url: directUrl,
         directUrl,
+        uploadToken,
         expiresAt,
         ttlSeconds,
         burnAfterRead,
         isEncrypted,
-        itemCount: (metadata.text ? 1 : 0) + fileEntries.length,
+        itemCount: (body.text ? 1 : 0) + fileEntries.length,
         fileCount: fileEntries.length,
-        text: metadata.text,
+        text: body.text,
         files: fileEntries,
       },
       200,
-      {
-        'ETag': etag,
-      }
+      { ETag: etag }
     );
   } catch (err: any) {
+    if (String(err?.message || '').includes('UNIQUE constraint failed: drops.code')) {
+      return jsonResponse({ error: 'PIN collision occurred; please retry.' }, 409);
+    }
+    console.error('handleCreateDrop error:', err);
     return jsonResponse({ error: 'Failed to create drop', details: err?.message || String(err) }, 500);
   }
 }
 
-// Handler: Upload Binary Chunk
+// Handler: Upload Binary Chunk -> Streaming directly to Sanity CDN
 async function handleUploadChunk(
   code: string,
   fileId: string,
   chunkIndex: number,
   request: Request,
-  env: Env
+  env: Env,
+  ctx: ExecutionContext
 ): Promise<Response> {
   try {
     if (!code || !fileId) {
       return jsonResponse({ error: 'Missing code or file ID' }, 400);
     }
-
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(`drop:${code}`);
-    if (!raw) {
-      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    if (!/^[A-Z0-9]{4}$/.test(code)) {
+      return jsonResponse({ error: 'Invalid drop code format' }, 400);
+    }
+    if (!FILE_ID_RE.test(fileId)) {
+      return jsonResponse({ error: 'Invalid file ID format' }, 400);
+    }
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 10000) {
+      return jsonResponse({ error: 'Invalid chunk index' }, 400);
     }
 
-    const drop: DropMetadata = JSON.parse(raw);
-    const ttlSeconds = Math.max(60, Math.floor((drop.expiresAt - Date.now()) / 1000));
+    const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+    if (isDropRateLimited(`chunk:${clientIp}`, 120)) {
+      return jsonResponse({ error: 'Rate limit exceeded. Please wait a minute.' }, 429);
+    }
 
-    const buffer = await request.arrayBuffer();
-    if (!buffer || buffer.byteLength === 0) {
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    }
+    const drop = rowToDrop(row);
+
+    if (!(await verifyUploadToken(request, drop))) {
+      return jsonResponse({ error: 'Invalid or missing upload token' }, 403);
+    }
+    if (!STORAGE_ID_RE.test(drop.storageId)) {
+      throw new MissingStorageIdError(code);
+    }
+
+    const fileMeta = drop.files.find((f) => f.id === fileId);
+    if (!fileMeta) {
+      return jsonResponse({ error: 'File ID not found in drop manifest' }, 404);
+    }
+
+    const declaredChunks = fileMeta.chunkCount || 1;
+    if (chunkIndex >= declaredChunks) {
+      return jsonResponse({ error: `Chunk index ${chunkIndex} exceeds declared chunk count ${declaredChunks}` }, 400);
+    }
+
+    if (declaredChunks > 1) {
+      const metaRow = await env.DB.prepare(
+        'SELECT finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
+      )
+        .bind(drop.storageId, fileId)
+        .first<{ finalized: number }>();
+      if (metaRow?.finalized === 1) {
+        return jsonResponse({ error: 'File already finalized; chunks are immutable' }, 409);
+      }
+    }
+
+    const expectedChunkSize = fileMeta.chunkSize || MAX_CHUNK_SIZE;
+    if (!Number.isSafeInteger(expectedChunkSize) || expectedChunkSize <= 0 || expectedChunkSize > MAX_CHUNK_SIZE) {
+      return jsonResponse({ error: `Invalid declared chunk size: must be 1..${MAX_CHUNK_SIZE} bytes` }, 400);
+    }
+
+    const now = Date.now();
+    if (!Number.isFinite(drop.expiresAt) || drop.expiresAt <= now) {
+      return jsonResponse({ error: 'Drop has expired' }, 404);
+    }
+
+    const declaredLength = parseInt(request.headers.get('content-length') || '0', 10);
+    if (declaredLength > expectedChunkSize) {
+      return jsonResponse({ error: `Chunk exceeds declared size of ${expectedChunkSize} bytes` }, 413);
+    }
+
+    if (!request.body) {
       return jsonResponse({ error: 'Empty chunk payload' }, 400);
     }
 
-    const chunkKey = `file:${code}:${fileId}:chunk:${chunkIndex}`;
-    trackQuota('write');
-    await env.ATMR_DROP_KV.put(chunkKey, buffer, {
-      expirationTtl: ttlSeconds,
-    });
+    const isFinalChunk = chunkIndex === declaredChunks - 1;
+    const exactBytes = !isFinalChunk ? expectedChunkSize : undefined;
+
+    const asset = await uploadStreamToSanity(
+      env,
+      request.body,
+      `${drop.storageId}_${fileId}_${chunkIndex}.bin`,
+      expectedChunkSize,
+      exactBytes
+    );
+
+    // Guard against concurrent finalization race before committing chunk metadata
+    if (declaredChunks > 1) {
+      const recheckMeta = await env.DB.prepare(
+        'SELECT finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
+      )
+        .bind(drop.storageId, fileId)
+        .first<{ finalized: number }>();
+      if (recheckMeta?.finalized === 1) {
+        ctx.waitUntil(deleteSanityAssets(env, [asset.assetId]));
+        return jsonResponse({ error: 'File already finalized; chunks are immutable' }, 409);
+      }
+    }
+
+    // If re-uploading a chunk index, clean up any replaced Sanity asset
+    const prevChunk = await env.DB.prepare(
+      'SELECT sanity_asset_id FROM file_chunks WHERE storage_id = ? AND file_id = ? AND chunk_index = ?'
+    )
+      .bind(drop.storageId, fileId, chunkIndex)
+      .first<{ sanity_asset_id: string | null }>();
+
+    await env.DB.prepare(
+      `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(storage_id, file_id, chunk_index) DO UPDATE SET
+         size = excluded.size,
+         sanity_asset_id = excluded.sanity_asset_id,
+         sanity_url = excluded.sanity_url,
+         expires_at = excluded.expires_at`
+    )
+      .bind(drop.storageId, fileId, chunkIndex, asset.size, asset.assetId, asset.url, drop.expiresAt, now)
+      .run();
+
+    if (prevChunk?.sanity_asset_id && prevChunk.sanity_asset_id !== asset.assetId) {
+      ctx.waitUntil(deleteSanityAssets(env, [prevChunk.sanity_asset_id]));
+    }
+
+    ctx.waitUntil(
+      recordQuotaMetrics(env, {
+        rowsWritten: 1,
+        sanityUploads: 1,
+        sanityBytesStored: asset.size,
+      })
+    );
 
     return jsonResponse({
       success: true,
       code,
       fileId,
       chunkIndex,
-      bytes: buffer.byteLength,
+      bytes: asset.size,
+      storage: 'sanity-cdn',
     });
   } catch (err: any) {
-    return jsonResponse({ error: 'Failed to upload chunk: ' + (err.message || String(err)) }, 500);
+    if (err instanceof PayloadTooLargeError) {
+      return jsonResponse({ error: err.message }, 413);
+    }
+    if (err instanceof ChunkValidationError) {
+      return jsonResponse({ error: err.message }, 400);
+    }
+    if (err instanceof MissingStorageIdError) {
+      return jsonResponse({ error: 'Drop uses a retired storage format; re-upload required' }, 410);
+    }
+    console.error('handleUploadChunk error:', err);
+    return jsonResponse({ error: 'Failed to upload chunk' }, 500);
   }
 }
 
-// Handler: Retrieve Drop
-async function handleGetDrop(code: string, isPeek: boolean, request: Request, env: Env): Promise<Response> {
+// Handler: Complete Multi-Chunk File Upload
+async function handleCompleteFile(
+  code: string,
+  fileId: string,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  try {
+    if (!code || !fileId) {
+      return jsonResponse({ error: 'Missing code or file ID' }, 400);
+    }
+    if (!/^[A-Z0-9]{4}$/.test(code)) {
+      return jsonResponse({ error: 'Invalid drop code format' }, 400);
+    }
+    if (!FILE_ID_RE.test(fileId)) {
+      return jsonResponse({ error: 'Invalid file ID format' }, 400);
+    }
+
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    }
+    const drop = rowToDrop(row);
+
+    if (!(await verifyUploadToken(request, drop))) {
+      return jsonResponse({ error: 'Invalid or missing upload token' }, 403);
+    }
+
+    const fileMeta = drop.files.find((f) => f.id === fileId);
+    if (!fileMeta) {
+      return jsonResponse({ error: 'File ID not found in drop manifest' }, 404);
+    }
+
+    const declaredChunks = fileMeta.chunkCount || 1;
+    if (declaredChunks <= 1) {
+      return jsonResponse({ error: 'Single-chunk files do not require completion' }, 400);
+    }
+
+    const chunkSize = fileMeta.chunkSize || MAX_CHUNK_SIZE;
+    if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || chunkSize > MAX_CHUNK_SIZE) {
+      return jsonResponse({ error: `Invalid declared chunk size: must be 1..${MAX_CHUNK_SIZE} bytes` }, 400);
+    }
+
+    const now = Date.now();
+    if (!Number.isFinite(drop.expiresAt) || drop.expiresAt <= now) {
+      return jsonResponse({ error: 'Drop has expired' }, 404);
+    }
+
+    const chunkRows = await env.DB.prepare(
+      'SELECT chunk_index, size FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
+    )
+      .bind(drop.storageId, fileId)
+      .all<{ chunk_index: number; size: number }>();
+
+    const lengths = new Map<number, number>();
+    for (const c of chunkRows.results || []) {
+      lengths.set(c.chunk_index, c.size);
+    }
+
+    const badChunks: number[] = [];
+    for (let i = 0; i < declaredChunks; i++) {
+      const len = lengths.get(i);
+      const valid =
+        len !== undefined &&
+        (i < declaredChunks - 1 ? len === chunkSize : len >= 1 && len <= chunkSize);
+      if (!valid) badChunks.push(i);
+    }
+
+    if (badChunks.length > 0) {
+      return jsonResponse(
+        { error: 'Upload incomplete', missingChunks: badChunks.slice(0, 100), retryable: true },
+        409
+      );
+    }
+
+    const tailLen = lengths.get(declaredChunks - 1) as number;
+    const totalSize = (declaredChunks - 1) * chunkSize + tailLen;
+
+    await env.DB.prepare(
+      `INSERT INTO file_meta (storage_id, file_id, total_size, chunk_size, chunk_count, finalized)
+       VALUES (?, ?, ?, ?, ?, 1)
+       ON CONFLICT(storage_id, file_id) DO UPDATE SET
+         total_size = excluded.total_size,
+         chunk_size = excluded.chunk_size,
+         chunk_count = excluded.chunk_count,
+         finalized = 1`
+    )
+      .bind(drop.storageId, fileId, totalSize, chunkSize, declaredChunks)
+      .run();
+
+    ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: declaredChunks }));
+
+    return jsonResponse({ success: true, code, fileId, totalSize, chunkCount: declaredChunks });
+  } catch (err: unknown) {
+    if (err instanceof MissingStorageIdError) {
+      return jsonResponse({ error: 'Drop uses a retired storage format; re-upload required' }, 410);
+    }
+    console.error('handleCompleteFile failed:', err);
+    return jsonResponse({ error: 'Failed to complete upload' }, 500);
+  }
+}
+
+// Handler: Retrieve Drop (ACID atomic burn-after-read via D1 UPDATE ... RETURNING)
+async function handleGetDrop(
+  code: string,
+  isPeek: boolean,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
   try {
     if (!code) {
       return jsonResponse({ error: 'Code is required' }, 400);
     }
 
-    const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+    const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
     if (isPinLookupBlocked(clientIp)) {
       return jsonResponse({ error: 'Too many invalid PIN attempts. Please wait a minute.' }, 429);
     }
 
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(`drop:${code}`);
-    if (!raw) {
-      // Record failed lookup for brute-force rate limiting
-      recordPinFailure(clientIp);
+    const now = Date.now();
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
 
-      // If drop not in KV, check if it was just burned and marked as picked up
-      if (isPeek) {
-        const inMemPickup = ephemeralPickupStore.get(code);
-        if (inMemPickup) {
-          return jsonResponse({
-            success: true,
-            drop: {
-              code,
-              pickedUp: true,
-              pickedUpAt: inMemPickup,
-              retrievedCount: 1,
-              remainingSeconds: 0,
-            },
-          });
-        }
-        trackQuota('read');
-        const pickupRaw = await env.ATMR_DROP_KV.get(`pickup:${code}`);
-        if (pickupRaw) {
-          const pData = JSON.parse(pickupRaw);
-          return jsonResponse({
-            success: true,
-            drop: {
-              code,
-              pickedUp: true,
-              pickedUpAt: pData.pickedUpAt,
-              retrievedCount: 1,
-              remainingSeconds: 0,
-            },
-          });
-        }
-      }
+    if (!row) {
+      recordPinFailure(clientIp);
       return jsonResponse({ error: 'Drop not found or has expired' }, 404);
     }
 
-    const drop: DropMetadata = JSON.parse(raw);
-    const now = Date.now();
+    const drop = rowToDrop(row);
 
-    // If drop was already burned, block subsequent receiver retrievals
     if (drop.burned) {
       if (!isPeek) {
         return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
       }
+      if (drop.burnAt && drop.burnAt <= now) {
+        return jsonResponse({ error: 'Drop has expired' }, 404);
+      }
       return jsonResponse({
         success: true,
         drop: {
-          ...drop,
+          ...toPublicDrop(drop),
           pickedUp: true,
           pickedUpAt: drop.pickedUpAt || now,
           retrievedCount: Math.max(1, drop.retrievedCount || 1),
@@ -880,79 +1872,107 @@ async function handleGetDrop(code: string, isPeek: boolean, request: Request, en
       });
     }
 
-    const remainingSeconds = Math.max(0, Math.floor((drop.expiresAt - now) / 1000));
-
-    if (remainingSeconds <= 0) {
+    if (drop.expiresAt <= now) {
       return jsonResponse({ error: 'Drop has expired' }, 404);
     }
 
-    const etag = `W/"drop-${code}-${drop.retrievedCount || 0}-${drop.expiresAt}"`;
-    const clientEtag = request.headers.get('If-None-Match');
-    if (isPeek && clientEtag && clientEtag === etag) {
-      return new Response(null, {
-        status: 304,
-        headers: {
-          ...corsHeaders,
-          ...securityHeaders,
-          'ETag': etag,
-          'Cache-Control': 'no-cache',
-        },
-      });
-    }
-
-    // If receiver is fetching (not just a sender peek)
-    if (!isPeek) {
-      if (drop.burnAfterRead) {
-        drop.retrievedCount = (drop.retrievedCount || 0) + 1;
-        drop.pickedUpAt = drop.pickedUpAt || now;
-        drop.burned = true;
-        drop.burnAt = now + 120000;
-        recordEphemeralPickup(code, now);
-        // Record pickup marker for 120 seconds so sender receives pickup confirmation
-        trackQuota('write');
-        await env.ATMR_DROP_KV.put(`pickup:${code}`, JSON.stringify({ pickedUp: true, pickedUpAt: now }), {
-          expirationTtl: 120,
+    if (isPeek) {
+      const isPickedUp = Boolean(drop.pickedUpAt) || drop.retrievedCount > 0;
+      const etag = `W/"drop-${code}-${drop.retrievedCount}-${isPickedUp ? 'p' : 'w'}-${drop.expiresAt}"`;
+      if (request.headers.get('If-None-Match') === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: { ...corsHeaders, ...securityHeaders, ETag: etag, 'Cache-Control': 'no-cache' },
         });
-        // Keep drop metadata in KV with 120s TTL so receiver can download its files, then auto-purged
-        trackQuota('write');
-        await env.ATMR_DROP_KV.put(`drop:${code}`, JSON.stringify(drop), {
-          expirationTtl: 120,
-        });
-      } else {
-        // ZERO-WRITE EPHEMERAL PICKUP PROTOCOL:
-        // Record pickup in memory rather than triggering a KV write!
-        // This eliminates redundant KV writes on pickups and doubles daily drop capacity on Cloudflare Free.
-        recordEphemeralPickup(code, now);
-        drop.retrievedCount = Math.max(1, (drop.retrievedCount || 0) + 1);
-        drop.pickedUpAt = drop.pickedUpAt || now;
       }
+
+      const remainingSeconds = Math.max(0, Math.floor((drop.expiresAt - now) / 1000));
+      return jsonResponse(
+        {
+          success: true,
+          drop: {
+            ...toPublicDrop(drop),
+            pickedUp: isPickedUp,
+            pickedUpAt: drop.pickedUpAt,
+            retrievedCount: isPickedUp ? Math.max(1, drop.retrievedCount) : 0,
+            remainingSeconds,
+          },
+        },
+        200,
+        { ETag: etag, 'Cache-Control': 'no-cache' }
+      );
     }
 
-    const pickupStatus = checkPickupStatus(code, drop);
+    // Active retrieval (!isPeek)
+    let downloadToken: string | undefined;
+    let updatedRow: DropRow | null = null;
+
+    if (drop.burnAfterRead) {
+      downloadToken = generateDownloadToken();
+      const downloadTokenHash = bytesToHex(await sha256(downloadToken));
+      const burnAt = now + BURN_GRACE_PERIOD_MS;
+
+      // Globally atomic compare-and-swap across all Cloudflare colos
+      updatedRow = await env.DB.prepare(
+        `UPDATE drops
+         SET burned = 1,
+             retrieved_count = retrieved_count + 1,
+             picked_up_at = COALESCE(picked_up_at, ?),
+             burn_at = ?,
+             download_token_hash = ?
+         WHERE code = ? AND burned = 0 AND expires_at > ?
+         RETURNING *`
+      )
+        .bind(now, burnAt, downloadTokenHash, code, now)
+        .first<DropRow>();
+
+      if (!updatedRow) {
+        return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
+      }
+      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: 2 }));
+    } else {
+      updatedRow = await env.DB.prepare(
+        `UPDATE drops
+         SET retrieved_count = retrieved_count + 1,
+             picked_up_at = COALESCE(picked_up_at, ?)
+         WHERE code = ? AND burned = 0 AND expires_at > ?
+         RETURNING *`
+      )
+        .bind(now, code, now)
+        .first<DropRow>();
+
+      if (!updatedRow) {
+        return jsonResponse({ error: 'Drop not found or has expired' }, 404);
+      }
+      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: 2 }));
+    }
+
+    const updatedDrop = rowToDrop(updatedRow);
+    const effectiveExpiry = updatedDrop.burned && updatedDrop.burnAt ? updatedDrop.burnAt : updatedDrop.expiresAt;
+    const effectiveRemainingSeconds = Math.max(0, Math.floor((effectiveExpiry - now) / 1000));
 
     return jsonResponse(
       {
         success: true,
         drop: {
-          ...drop,
-          pickedUp: pickupStatus.pickedUp,
-          pickedUpAt: pickupStatus.pickedUpAt || drop.pickedUpAt,
-          retrievedCount: pickupStatus.pickedUp ? Math.max(1, drop.retrievedCount || 0) : 0,
-          remainingSeconds,
+          ...toPublicDrop(updatedDrop),
+          pickedUp: true,
+          pickedUpAt: updatedDrop.pickedUpAt || now,
+          retrievedCount: Math.max(1, updatedDrop.retrievedCount),
+          remainingSeconds: effectiveRemainingSeconds,
         },
+        ...(downloadToken ? { downloadToken } : {}),
       },
       200,
-      {
-        'ETag': etag,
-        'Cache-Control': isPeek ? 'no-cache' : 'private, no-cache',
-      }
+      { 'Cache-Control': 'private, no-store' }
     );
-  } catch (err: any) {
-    return jsonResponse({ error: 'Failed to fetch drop', details: err?.message || String(err) }, 500);
+  } catch (err: unknown) {
+    console.error('handleGetDrop error:', err);
+    return jsonResponse({ error: 'Failed to fetch drop' }, 500);
   }
 }
 
-// Handler: Stream File (Multi-chunk KV, direct or HTTP 206 Partial Content Range with Edge-Cache Shield)
+// Handler: Stream File (D1 Inline or Sanity CDN Single/Multi-Chunk with RFC 9110 Range & Backpressure)
 async function handleGetFile(
   code: string,
   fileId: string,
@@ -967,48 +1987,325 @@ async function handleGetFile(
     }
 
     const rangeHeader = request.headers.get('Range');
-    const cacheKey = new Request(request.url, { method: 'GET' });
-    let cache: Cache | undefined;
-    try {
-      cache = (caches as any).default;
-    } catch (e) {}
+    const now = Date.now();
 
-    // Edge Cache Shield: Check cache for non-range requests
-    if (!rangeHeader && cache) {
-      try {
-        const cached = await cache.match(cacheKey);
-        if (cached) {
-          const headers = new Headers(cached.headers);
-          headers.set('X-Cache', 'HIT-Edge-Cache');
-          return new Response(cached.body, {
-            status: cached.status,
-            headers,
-          });
-        }
-      } catch (e) {}
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    }
+    const drop = rowToDrop(row);
+    const fileMeta: FileEntry | undefined = drop.files?.find((f) => f.id === fileId);
+    if (!fileMeta) {
+      return jsonResponse({ error: 'File not found or expired' }, 404);
     }
 
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(`drop:${code}`);
-    let fileMeta: FileEntry | undefined;
-    let isBurn = false;
-    if (raw) {
-      const drop: DropMetadata = JSON.parse(raw);
-      fileMeta = drop.files.find((f) => f.id === fileId);
-      isBurn = Boolean(drop.burnAfterRead);
+    if (isDropExpired(drop, now)) {
+      return jsonResponse({ error: 'Drop has expired' }, 404);
     }
 
-    const rawName = fileMeta?.name || `file-${fileId}`;
-    const safeAsciiName = rawName.replace(/["\r\n\\]/g, '_');
-    const encodedUtf8Name = encodeURIComponent(rawName);
-    const contentType = fileMeta?.type || 'application/octet-stream';
-    const dispositionType = isDownload ? 'attachment' : 'inline';
-    const chunkCount = fileMeta?.chunkCount || 1;
+    if (drop.burnAfterRead) {
+      if (!drop.burned) {
+        return jsonResponse({ error: 'Drop must be opened before files can be downloaded' }, 403);
+      }
+      if (!(await verifyDownloadToken(request, drop))) {
+        return jsonResponse({ error: 'Invalid or missing download token' }, 403);
+      }
+    }
+
+    if (!STORAGE_ID_RE.test(drop.storageId)) {
+      throw new MissingStorageIdError(code);
+    }
+
+    const rawName = toWellFormedName(fileMeta.name || `file-${fileId}`);
+    const safeAsciiName = rawName.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_') || 'download';
+    const encodedUtf8Name = encodeURIComponent(rawName).replace(
+      /['()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+    const contentType = sanitizeContentType(fileMeta.type);
+    const dispositionType = isDownload || !INLINE_SAFE_TYPE.test(contentType) ? 'attachment' : 'inline';
+    const chunkCount = fileMeta.chunkCount || 1;
     const fileEtag = `W/"file-${code}-${fileId}"`;
 
-    // 1. Zero-read inline file serving (packed in metadata) with Range support
-    if (fileMeta && fileMeta.inlineDataBase64) {
-      const bytes = base64ToUint8Array(fileMeta.inlineDataBase64);
+    // Safe stream termination helpers
+    function safeClose(ctrl: ReadableStreamDefaultController<Uint8Array>) {
+      try {
+        ctrl.close();
+      } catch (_) {}
+    }
+    function safeError(ctrl: ReadableStreamDefaultController<Uint8Array>, e: unknown) {
+      try {
+        ctrl.error(e);
+      } catch (_) {}
+    }
+
+    // 1. Multi-part streaming (chunkCount > 1)
+    if (chunkCount > 1) {
+      const metaRow = await env.DB.prepare(
+        'SELECT total_size, chunk_size, chunk_count, finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
+      )
+        .bind(drop.storageId, fileId)
+        .first<{ total_size: number; chunk_size: number; chunk_count: number; finalized: number }>();
+
+      const declaredChunkSize = fileMeta.chunkSize || MAX_CHUNK_SIZE;
+      if (
+        !metaRow ||
+        metaRow.finalized !== 1 ||
+        !Number.isSafeInteger(metaRow.total_size) ||
+        metaRow.total_size <= 0 ||
+        !Number.isSafeInteger(metaRow.chunk_size) ||
+        metaRow.chunk_size <= 0 ||
+        metaRow.chunk_count !== chunkCount ||
+        metaRow.chunk_size !== declaredChunkSize
+      ) {
+        return jsonResponse(
+          { error: 'File metadata missing or not finalized; cannot serve chunked file' },
+          409
+        );
+      }
+
+      const trueTotalSize = metaRow.total_size;
+      const chunkSize = metaRow.chunk_size;
+      const lastDeclaredChunk = chunkCount - 1;
+      const expectedTailLen = trueTotalSize - lastDeclaredChunk * chunkSize;
+      if (expectedTailLen <= 0 || expectedTailLen > chunkSize) {
+        return jsonResponse({ error: 'Metadata internally inconsistent' }, 500);
+      }
+
+      const chunkList = await env.DB.prepare(
+        'SELECT chunk_index, size, sanity_url FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
+      )
+        .bind(drop.storageId, fileId)
+        .all<{ chunk_index: number; size: number; sanity_url: string | null }>();
+
+      const chunkMap = new Map<number, { size: number; sanity_url: string | null }>();
+      for (const c of chunkList.results || []) {
+        chunkMap.set(c.chunk_index, { size: c.size, sanity_url: c.sanity_url });
+      }
+
+      const tailRow = chunkMap.get(lastDeclaredChunk);
+      if (!tailRow || !tailRow.sanity_url || tailRow.size === 0) {
+        return jsonResponse({ error: `Final chunk ${lastDeclaredChunk} missing or expired` }, 404);
+      }
+      if (tailRow.size !== expectedTailLen) {
+        return jsonResponse({ error: 'Chunk store inconsistent with metadata' }, 500);
+      }
+
+      let rangeStart = 0;
+      let rangeEnd = trueTotalSize - 1;
+      let isPartial = false;
+
+      if (rangeHeader) {
+        const parsed = parseRangeHeader(rangeHeader, trueTotalSize);
+        if (!parsed) {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              ...corsHeaders,
+              ...securityHeaders,
+              'Cache-Control': 'private, no-store',
+              'Content-Range': `bytes */${trueTotalSize}`,
+            },
+          });
+        }
+        rangeStart = parsed.start;
+        rangeEnd = parsed.end;
+        isPartial = true;
+      }
+
+      const firstChunk = Math.floor(rangeStart / chunkSize);
+      const lastChunk = Math.floor(rangeEnd / chunkSize);
+      const bytesToEmit = rangeEnd - rangeStart + 1;
+
+      const firstRow = chunkMap.get(firstChunk);
+      const expectedFirstLen = firstChunk < lastDeclaredChunk ? chunkSize : expectedTailLen;
+      if (!firstRow || !firstRow.sanity_url || firstRow.size === 0) {
+        return jsonResponse({ error: `Initial chunk ${firstChunk} missing or expired` }, 404);
+      }
+      if (firstRow.size !== expectedFirstLen) {
+        return jsonResponse(
+          { error: `Initial chunk ${firstChunk} corrupted: length ${firstRow.size} != expected ${expectedFirstLen}` },
+          500
+        );
+      }
+
+      // Pre-flight verify initial chunk availability on Sanity CDN before committing headers
+      const firstSegStart = Math.max(rangeStart, firstChunk * chunkSize) - firstChunk * chunkSize;
+      const firstSegEnd = Math.min(rangeEnd, firstChunk * chunkSize + expectedFirstLen - 1) - firstChunk * chunkSize;
+      const firstFetch = await fetch(firstRow.sanity_url, {
+        headers: { Range: `bytes=${firstSegStart}-${firstSegEnd}` },
+      });
+      if ((!firstFetch.ok && firstFetch.status !== 206) || !firstFetch.body) {
+        return jsonResponse({ error: `Initial chunk ${firstChunk} unavailable on CDN` }, 404);
+      }
+
+      // Stream multi-chunk files chunk-by-chunk using zero-buffering ReadableStream readers
+      let cancelled = false;
+      let nextChunkIdx = firstChunk;
+      let currentReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+      let currentSkipBytes = 0;
+      let currentChunkRemaining = 0;
+      let emitted = 0;
+      let prefetchedFirst: Response | null = firstFetch;
+
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            try {
+              while (!cancelled) {
+                if (!currentReader) {
+                  if (nextChunkIdx > lastChunk) {
+                    if (emitted >= bytesToEmit) {
+                      safeClose(controller);
+                    } else {
+                      safeError(controller, new Error(`Short read for file ${fileId}: emitted ${emitted} of ${bytesToEmit}`));
+                    }
+                    return;
+                  }
+
+                  const idx = nextChunkIdx++;
+                  const cMeta = chunkMap.get(idx);
+                  const expectedLen = idx < lastDeclaredChunk ? chunkSize : expectedTailLen;
+                  if (!cMeta || !cMeta.sanity_url) {
+                    safeError(controller, new Error(`Missing chunk ${idx} for file ${fileId}`));
+                    return;
+                  }
+                  if (cMeta.size !== expectedLen) {
+                    safeError(controller, new Error(`Chunk ${idx} length ${cMeta.size} != expected ${expectedLen}`));
+                    return;
+                  }
+
+                  const segLocalStart = Math.max(rangeStart, idx * chunkSize) - idx * chunkSize;
+                  const segLocalEnd = Math.min(rangeEnd, idx * chunkSize + expectedLen - 1) - idx * chunkSize;
+                  const segLen = segLocalEnd - segLocalStart + 1;
+
+                  let res: Response;
+                  if (idx === firstChunk && prefetchedFirst) {
+                    res = prefetchedFirst;
+                    prefetchedFirst = null;
+                  } else {
+                    res = await fetch(cMeta.sanity_url, {
+                      headers: { Range: `bytes=${segLocalStart}-${segLocalEnd}` },
+                    });
+                  }
+
+                  if (cancelled) {
+                    try { await res.body?.cancel(); } catch (_) {}
+                    return;
+                  }
+                  if ((!res.ok && res.status !== 206) || !res.body) {
+                    safeError(controller, new Error(`CDN chunk ${idx} unavailable (HTTP ${res.status})`));
+                    return;
+                  }
+
+                  currentReader = res.body.getReader();
+                  // If CDN honored 206 Partial Content, start offset is already applied; if 200, skip leading bytes
+                  currentSkipBytes = res.status === 206 ? 0 : segLocalStart;
+                  currentChunkRemaining = segLen;
+                }
+
+                const { done, value } = await currentReader.read();
+                if (cancelled) return;
+
+                if (done) {
+                  currentReader = null;
+                  if (currentChunkRemaining > 0) {
+                    safeError(controller, new Error(`Truncated chunk stream for file ${fileId}`));
+                    return;
+                  }
+                  continue;
+                }
+
+                if (!value || value.byteLength === 0) continue;
+
+                let view = value;
+                if (currentSkipBytes > 0) {
+                  if (view.byteLength <= currentSkipBytes) {
+                    currentSkipBytes -= view.byteLength;
+                    continue;
+                  }
+                  view = view.subarray(currentSkipBytes);
+                  currentSkipBytes = 0;
+                }
+
+                const maxTake = Math.min(currentChunkRemaining, bytesToEmit - emitted);
+                if (view.byteLength > maxTake) {
+                  view = view.subarray(0, maxTake);
+                }
+
+                if (view.byteLength > 0) {
+                  controller.enqueue(view);
+                  emitted += view.byteLength;
+                  currentChunkRemaining -= view.byteLength;
+                }
+
+                if (currentChunkRemaining <= 0) {
+                  try { await currentReader.cancel(); } catch (_) {}
+                  currentReader = null;
+                }
+
+                if (emitted >= bytesToEmit) {
+                  safeClose(controller);
+                }
+                return;
+              }
+            } catch (e) {
+              safeError(controller, e);
+            }
+          },
+          async cancel() {
+            cancelled = true;
+            prefetchedFirst = null;
+            if (currentReader) {
+              try { await currentReader.cancel(); } catch (_) {}
+              currentReader = null;
+            }
+          },
+        },
+        { highWaterMark: 0 }
+      );
+
+      const headers: Record<string, string> = {
+        'Content-Type': contentType,
+        'Content-Disposition': `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedUtf8Name}`,
+        'Accept-Ranges': 'bytes',
+        ETag: fileEtag,
+        'Cache-Control': 'private, no-store',
+        'X-Source': 'Sanity-CDN-Stream',
+        ...corsHeaders,
+        ...securityHeaders,
+      };
+      if (isPartial) {
+        headers['Content-Range'] = `bytes ${rangeStart}-${rangeEnd}/${trueTotalSize}`;
+      }
+
+      const { readable, writable } = new FixedLengthStream(bytesToEmit);
+      ctx.waitUntil(
+        stream.pipeTo(writable).catch((e) => {
+          console.error(`handleGetFile stream aborted for ${fileId}:`, e);
+        })
+      );
+
+      return new Response(readable, {
+        status: isPartial ? 206 : 200,
+        headers,
+      });
+    }
+
+    // 2. Single chunk (chunk_index = 0): either D1 inline or Sanity CDN
+    const chunk0Row = await env.DB.prepare(
+      'SELECT size, sanity_url, inline_b64 FROM file_chunks WHERE storage_id = ? AND file_id = ? AND chunk_index = 0'
+    )
+      .bind(drop.storageId, fileId)
+      .first<{ size: number; sanity_url: string | null; inline_b64: string | null }>();
+
+    if (!chunk0Row) {
+      return jsonResponse({ error: 'File not found or expired' }, 404);
+    }
+
+    // 2A. D1 Inline bytes (<= 128 KB)
+    if (chunk0Row.inline_b64 !== null) {
+      const bytes = base64ToUint8Array(chunk0Row.inline_b64);
       const totalSize = bytes.byteLength;
 
       if (rangeHeader) {
@@ -1019,6 +2316,7 @@ async function handleGetFile(
             headers: {
               ...corsHeaders,
               ...securityHeaders,
+              'Cache-Control': 'private, no-store',
               'Content-Range': `bytes */${totalSize}`,
             },
           });
@@ -1032,90 +2330,37 @@ async function handleGetFile(
             'Content-Length': sliced.byteLength.toString(),
             'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
             'Accept-Ranges': 'bytes',
-            'ETag': fileEtag,
-            'Cache-Control': 'public, max-age=3600, s-maxage=3600, immutable',
+            ETag: fileEtag,
+            'Cache-Control': 'private, no-store',
+            'X-Source': 'Cloudflare-D1-Inline',
             ...corsHeaders,
             ...securityHeaders,
           },
         });
       }
 
-      const inlineResp = new Response(bytes, {
+      return new Response(bytes, {
         status: 200,
         headers: {
           'Content-Type': contentType,
           'Content-Disposition': `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedUtf8Name}`,
           'Content-Length': totalSize.toString(),
           'Accept-Ranges': 'bytes',
-          'ETag': fileEtag,
-          'Cache-Control': 'public, max-age=3600, s-maxage=3600, immutable',
-          'X-Cache': 'MISS-Origin',
-          ...corsHeaders,
-          ...securityHeaders,
-        },
-      });
-
-      if (cache && ctx && !isBurn) {
-        ctx.waitUntil(cache.put(cacheKey, inlineResp.clone()));
-      }
-
-      return inlineResp;
-    }
-
-    // 2. Multi-part streaming for chunked files
-    if (chunkCount > 1) {
-      const stream = new ReadableStream({
-        async start(controller) {
-          try {
-            for (let i = 0; i < chunkCount; i++) {
-              const chunkKey = `file:${code}:${fileId}:chunk:${i}`;
-              trackQuota('read');
-              const chunk = await env.ATMR_DROP_KV.get(chunkKey, { type: 'arrayBuffer' });
-              if (chunk && chunk.byteLength > 0) {
-                controller.enqueue(new Uint8Array(chunk));
-              } else {
-                break;
-              }
-            }
-          } catch (e) {
-            controller.error(e);
-          } finally {
-            controller.close();
-          }
-        },
-      });
-
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Content-Disposition': `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedUtf8Name}`,
-          'Content-Length': fileMeta?.size ? fileMeta.size.toString() : '',
-          'Accept-Ranges': 'bytes',
-          'ETag': fileEtag,
-          'Cache-Control': 'public, max-age=3600, s-maxage=3600, immutable',
-          'X-Cache': 'STREAM-Chunked',
+          ETag: fileEtag,
+          'Cache-Control': 'private, no-store',
+          'X-Source': 'Cloudflare-D1-Inline',
           ...corsHeaders,
           ...securityHeaders,
         },
       });
     }
 
-    // 3. Single chunk (chunk:0) or legacy key fallback with Range support
-    trackQuota('read');
-    let chunk0 = await env.ATMR_DROP_KV.get(`file:${code}:${fileId}:chunk:0`, { type: 'arrayBuffer' });
-    if (!chunk0) {
-      trackQuota('read');
-      chunk0 = await env.ATMR_DROP_KV.get(`file:${code}:${fileId}`, { type: 'arrayBuffer' });
+    // 2B. Sanity CDN Single Asset
+    if (!chunk0Row.sanity_url) {
+      return jsonResponse({ error: 'File asset URL missing' }, 404);
     }
 
-    if (!chunk0) {
-      return jsonResponse({ error: 'File not found or expired' }, 404);
-    }
-
-    const bytes0 = new Uint8Array(chunk0);
-    const totalSize = bytes0.byteLength;
-
+    const totalSize = chunk0Row.size;
     if (rangeHeader) {
       const range = parseRangeHeader(rangeHeader, totalSize);
       if (!range) {
@@ -1124,85 +2369,132 @@ async function handleGetFile(
           headers: {
             ...corsHeaders,
             ...securityHeaders,
+            'Cache-Control': 'private, no-store',
             'Content-Range': `bytes */${totalSize}`,
           },
         });
       }
-      const sliced = bytes0.subarray(range.start, range.end + 1);
-      return new Response(sliced, {
+      const cdnRes = await fetch(chunk0Row.sanity_url, {
+        headers: { Range: `bytes=${range.start}-${range.end}` },
+      });
+      if ((!cdnRes.ok && cdnRes.status !== 206) || !cdnRes.body) {
+        return jsonResponse({ error: 'Upstream file missing from Sanity CDN' }, 404);
+      }
+      const expectedLen = range.end - range.start + 1;
+      const { readable, writable } = new FixedLengthStream(expectedLen);
+      if (cdnRes.status === 206) {
+        ctx.waitUntil(cdnRes.body.pipeTo(writable).catch(() => {}));
+      } else {
+        // Fallback if CDN returned full 200 instead of 206: slice exact byte window
+        let skip = range.start;
+        let rem = expectedLen;
+        const slicer = new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            if (rem <= 0) {
+              controller.terminate();
+              return;
+            }
+            let view = chunk;
+            if (skip > 0) {
+              if (view.byteLength <= skip) {
+                skip -= view.byteLength;
+                return;
+              }
+              view = view.subarray(skip);
+              skip = 0;
+            }
+            if (view.byteLength > rem) view = view.subarray(0, rem);
+            rem -= view.byteLength;
+            if (view.byteLength > 0) controller.enqueue(view);
+          },
+        });
+        ctx.waitUntil(cdnRes.body.pipeThrough(slicer).pipeTo(writable).catch(() => {}));
+      }
+
+      return new Response(readable, {
         status: 206,
         headers: {
           'Content-Type': contentType,
           'Content-Disposition': `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedUtf8Name}`,
-          'Content-Length': sliced.byteLength.toString(),
           'Content-Range': `bytes ${range.start}-${range.end}/${totalSize}`,
           'Accept-Ranges': 'bytes',
-          'ETag': fileEtag,
-          'Cache-Control': 'public, max-age=3600, s-maxage=3600, immutable',
+          ETag: fileEtag,
+          'Cache-Control': 'private, no-store',
+          'X-Source': 'Sanity-CDN-Stream',
           ...corsHeaders,
           ...securityHeaders,
         },
       });
     }
 
-    const singleResp = new Response(bytes0, {
+    const cdnRes = await fetch(chunk0Row.sanity_url);
+    if (!cdnRes.ok || !cdnRes.body) {
+      return jsonResponse({ error: 'Upstream file missing from Sanity CDN' }, 404);
+    }
+
+    const { readable, writable } = new FixedLengthStream(totalSize);
+    ctx.waitUntil(cdnRes.body.pipeTo(writable).catch(() => {}));
+
+    return new Response(readable, {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Content-Disposition': `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedUtf8Name}`,
-        'Content-Length': totalSize.toString(),
         'Accept-Ranges': 'bytes',
-        'ETag': fileEtag,
-        'Cache-Control': 'public, max-age=3600, s-maxage=3600, immutable',
-        'X-Cache': 'MISS-Origin',
+        ETag: fileEtag,
+        'Cache-Control': 'private, no-store',
+        'X-Source': 'Sanity-CDN-Stream',
         ...corsHeaders,
         ...securityHeaders,
       },
     });
-
-    if (cache && ctx && !isBurn) {
-      ctx.waitUntil(cache.put(cacheKey, singleResp.clone()));
-    }
-
-    return singleResp;
   } catch (err: any) {
-    return jsonResponse({ error: 'Failed to download file', details: err?.message || String(err) }, 500);
+    if (err instanceof MissingStorageIdError) {
+      return jsonResponse({ error: 'Drop uses a retired storage format; re-upload required' }, 410);
+    }
+    console.error('handleGetFile error:', err);
+    return jsonResponse({ error: 'Failed to download file' }, 500);
   }
 }
 
 // Handler: Delete/Revoke Drop
-async function handleDeleteDrop(code: string, env: Env): Promise<Response> {
+async function handleDeleteDrop(
+  code: string,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
   try {
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(`drop:${code}`);
-    if (raw) {
-      const drop: DropMetadata = JSON.parse(raw);
-      for (const file of drop.files) {
-        if (!file.inlineDataBase64) {
-          const count = file.chunkCount || 1;
-          for (let i = 0; i < count; i++) {
-            trackQuota('delete');
-            await env.ATMR_DROP_KV.delete(`file:${code}:${file.id}:chunk:${i}`);
-          }
-        }
-      }
+    if (!code) {
+      return jsonResponse({ error: 'Code is required' }, 400);
     }
-    trackQuota('delete', 2);
-    await env.ATMR_DROP_KV.delete(`drop:${code}`);
-    await env.ATMR_DROP_KV.delete(`pickup:${code}`);
 
-    // Clean up any WebRTC directional mailbox keys for this room without KV.list()
-    await env.ATMR_DROP_KV.delete(`webrtc:${code}:to_receiver`);
-    await env.ATMR_DROP_KV.delete(`webrtc:${code}:to_sender`);
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or has expired' }, 404);
+    }
 
-    return jsonResponse({ success: true, message: `Drop ${code} completely wiped from database` });
-  } catch (err: any) {
-    return jsonResponse({ error: 'Failed to delete drop', details: err?.message || String(err) }, 500);
+    const drop = rowToDrop(row);
+    if (!(await verifyUploadToken(request, drop))) {
+      return jsonResponse({ error: 'Invalid or missing upload token' }, 403);
+    }
+
+    await purgeDropsByList(env, [{ code, storage_id: drop.storageId }]);
+    ctx.waitUntil(recordQuotaMetrics(env, { rowsRead: 1 }));
+    return jsonResponse({ success: true, message: `Drop ${code} deleted` });
+  } catch (err: unknown) {
+    console.error('handleDeleteDrop error:', err);
+    return jsonResponse({ error: 'Failed to delete drop' }, 500);
   }
 }
 
-// Handler: WebRTC Send Signal (Directional Mailboxes: to_receiver / to_sender)
-async function handleWebRTCSendSignal(code: string, request: Request, env: Env): Promise<Response> {
+// Handler: WebRTC Send Signal (D1 Directional Mailboxes)
+async function handleWebRTCSendSignal(
+  code: string,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
   try {
     if (!code) return jsonResponse({ error: 'Room code required' }, 400);
     let body: any;
@@ -1216,37 +2508,29 @@ async function handleWebRTCSendSignal(code: string, request: Request, env: Env):
       return jsonResponse({ error: 'Invalid sender identity (must be "sender" or "receiver")' }, 400);
     }
 
-    // Directional Mailbox:
-    // Sender writes strictly to 'to_receiver' (read only by receiver)
-    // Receiver writes strictly to 'to_sender' (read only by sender)
-    const mailboxKey = from === 'sender' ? `webrtc:${code}:to_receiver` : `webrtc:${code}:to_sender`;
-
-    if (!canWriteSignal(mailboxKey)) {
-      return jsonResponse({ success: false, warning: 'Room signal mailbox write budget reached for free tier protection.' }, 429);
-    }
-
+    const targetPeer = from === 'sender' ? 'to_receiver' : 'to_sender';
     const incomingSignals: WebRTCSignal[] = [];
-    const timestamp = Date.now();
+    const now = Date.now();
 
     if (Array.isArray(body.signals)) {
       for (const s of body.signals) {
         if (s && s.type && s.payload) {
           incomingSignals.push({
-            id: s.id || Math.random().toString(36).substring(2, 9),
+            id: s.id || `${s.type}_${now}_${Math.random().toString(36).substring(2, 9)}`,
             from,
             type: s.type,
             payload: s.payload,
-            timestamp: s.timestamp || timestamp,
+            timestamp: s.timestamp || now,
           });
         }
       }
     } else if (body.type && body.payload) {
       incomingSignals.push({
-        id: body.id || Math.random().toString(36).substring(2, 9),
+        id: body.id || `${body.type}_${now}_${Math.random().toString(36).substring(2, 9)}`,
         from,
         type: body.type,
         payload: body.payload,
-        timestamp: body.timestamp || timestamp,
+        timestamp: body.timestamp || now,
       });
     }
 
@@ -1254,64 +2538,86 @@ async function handleWebRTCSendSignal(code: string, request: Request, env: Env):
       return jsonResponse({ error: 'No valid signals provided' }, 400);
     }
 
-    // Read current directional mailbox
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(mailboxKey);
-    let mailbox: WebRTCSignal[] = [];
-    if (raw) {
-      try {
-        mailbox = JSON.parse(raw);
-      } catch (e) {}
+    const existingCountRow = await env.DB.prepare(
+      'SELECT COUNT(*) as cnt FROM webrtc_signals WHERE code = ? AND target_peer = ? AND expires_at > ?'
+    )
+      .bind(code, targetPeer, now)
+      .first<{ cnt: number }>();
+
+    if ((existingCountRow?.cnt || 0) >= 60) {
+      return jsonResponse(
+        { success: false, warning: 'Room signal mailbox write budget reached for free tier protection.' },
+        429
+      );
     }
 
-    // Append new signals and bound array size to 50 for safety
-    mailbox.push(...incomingSignals);
-    if (mailbox.length > 50) {
-      mailbox = mailbox.slice(-50);
-    }
+    const expiresAt = now + 120_000;
+    const stmts = incomingSignals.slice(0, 25).map((sig) =>
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO webrtc_signals (id, code, target_peer, from_peer, type, payload_json, timestamp, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        String(sig.id).slice(0, 80),
+        code,
+        targetPeer,
+        from,
+        String(sig.type).slice(0, 24),
+        JSON.stringify(sig.payload),
+        sig.timestamp,
+        expiresAt
+      )
+    );
 
-    // Store in KV with 120s TTL (0 manual delete operations needed)
-    trackQuota('write');
-    recordSignalWrite(mailboxKey);
-    await env.ATMR_DROP_KV.put(mailboxKey, JSON.stringify(mailbox), {
-      expirationTtl: 120,
-    });
+    await env.DB.batch(stmts);
+    ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: stmts.length }));
 
-    return jsonResponse({ success: true, count: incomingSignals.length });
+    return jsonResponse({ success: true, count: stmts.length });
   } catch (err: any) {
-    return jsonResponse({ error: 'Failed to send WebRTC signal: ' + (err.message || String(err)) }, 500);
+    return jsonResponse({ error: 'Failed to send WebRTC signal: ' + (err?.message || String(err)) }, 500);
   }
 }
 
-// Handler: WebRTC Get Signals (Poll directional mailbox via KV.get with delta filtering)
-async function handleWebRTCGetSignals(code: string, forPeer: string, url: URL, env: Env): Promise<Response> {
+// Handler: WebRTC Get Signals (D1 Delta Query)
+async function handleWebRTCGetSignals(
+  code: string,
+  forPeer: string,
+  url: URL,
+  env: Env
+): Promise<Response> {
   try {
     if (!code) return jsonResponse({ error: 'Room code required' }, 400);
 
-    // If 'for' is 'sender', read mailbox 'to_sender'
-    // If 'for' is 'receiver', read mailbox 'to_receiver'
-    const mailboxKey = forPeer === 'sender' ? `webrtc:${code}:to_sender` : `webrtc:${code}:to_receiver`;
+    const targetPeer = forPeer === 'sender' ? 'to_sender' : 'to_receiver';
     const sinceParam = url.searchParams.get('since');
-    const since = sinceParam ? parseInt(sinceParam, 10) : 0;
+    const since = sinceParam ? parseInt(sinceParam, 10) || 0 : 0;
+    const now = Date.now();
 
-    trackQuota('read');
-    const raw = await env.ATMR_DROP_KV.get(mailboxKey);
-    let signals: WebRTCSignal[] = [];
-    if (raw) {
+    const rows = await env.DB.prepare(
+      `SELECT id, from_peer, type, payload_json, timestamp
+       FROM webrtc_signals
+       WHERE code = ? AND target_peer = ? AND timestamp > ? AND expires_at > ?
+       ORDER BY timestamp ASC
+       LIMIT 50`
+    )
+      .bind(code, targetPeer, since, now)
+      .all<{ id: string; from_peer: 'sender' | 'receiver'; type: string; payload_json: string; timestamp: number }>();
+
+    const signals: WebRTCSignal[] = [];
+    for (const r of rows.results || []) {
       try {
-        signals = JSON.parse(raw);
-      } catch (e) {}
-    }
-
-    // Delta filtering: return only signals with timestamp > since
-    if (since > 0 && Array.isArray(signals)) {
-      signals = signals.filter((s) => (s.timestamp || 0) > since);
+        signals.push({
+          id: r.id,
+          from: r.from_peer,
+          type: r.type as WebRTCSignal['type'],
+          payload: JSON.parse(r.payload_json),
+          timestamp: r.timestamp,
+        });
+      } catch (_) {}
     }
 
     const latestTimestamp = signals.length > 0 ? Math.max(...signals.map((s) => s.timestamp || 0)) : since;
-
     return jsonResponse({ success: true, signals, latestTimestamp });
   } catch (err: any) {
-    return jsonResponse({ error: 'Failed to get WebRTC signals: ' + (err.message || String(err)) }, 500);
+    return jsonResponse({ error: 'Failed to get WebRTC signals: ' + (err?.message || String(err)) }, 500);
   }
 }

@@ -5,17 +5,25 @@
   "bundledWebRuntime": false,
   "plugins": {
     "StatusBar": {
-      "style": "DARK",
-      "backgroundColor": "#07080B",
+      "style": "LIGHT",
+      "backgroundColor": "#F5F6F8",
       "overlaysWebView": false
     },
     "SplashScreen": {
-      "launchShowDuration": 1200,
-      "backgroundColor": "#0A0A0A",
-      "showSpinner": false
+      "launchShowDuration": 2500,
+      "launchAutoHide": false,
+      "backgroundColor": "#F5F6F8",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP"
+    },
+    "Keyboard": {
+      "resize": "body",
+      "style": "LIGHT",
+      "resizeOnFullScreen": true
     }
   },
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": false
   }
 }

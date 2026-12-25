@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Drop Remote Input — Type to PC</title>
+  <meta name="description" content="Send encrypted speech, passwords, notes, and text from your phone directly into any input on your PC.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>
+    (function() {
+      try {
+        if (localStorage.getItem('atmr_drop_theme') === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #F5F6F8;
+      --header-bg: rgba(245, 246, 248, 0.9);
+      --card: #FFFFFF;
+      --surface-muted: #F1F5F9;
+      --border: rgba(15, 23, 42, 0.09);
+      --text: #0F172A;
+      --muted: #64748B;
+      --accent: #0066EE;
+      --accent-hover: #0054C7;
+      --accent-tint: rgba(0, 102, 238, 0.09);
+      --success: #059669;
+      --success-bg: rgba(5, 150, 105, 0.12);
+      --error: #DC2626;
+      --primary-fg: #FFFFFF;
+      --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    [data-theme="dark"] {
+      --bg: #0C0F15;
+      --header-bg: rgba(12, 15, 21, 0.9);
+      --card: #141821;
+      --surface-muted: #1E2433;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #E5E9F0;
+      --muted: #7C8798;
+      --accent: #3B8EFF;
+      --accent-hover: #5BA0FF;
+      --accent-tint: rgba(59, 142, 255, 0.14);
+      --success: #34D399;
+      --success-bg: rgba(16, 185, 129, 0.16);
+      --error: #F87171;
+      --primary-fg: #FFFFFF;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+    header {
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: var(--header-bg);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--accent-tint);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+    .pin-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--accent);
+      padding: 5px 11px;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .encryption-pill {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--success);
+      margin-top: 2px;
+    }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 16px;
+      max-width: 640px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .input-zone {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      cursor: text;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      min-height: 240px;
+    }
+    .input-zone:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-tint);
+    }
+    .editor {
+      flex: 1;
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 17px;
+      line-height: 1.5;
+      padding: 16px;
+      resize: none;
+      font-family: inherit;
+    }
+    .editor::placeholder {
+      color: var(--muted);
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--surface-muted);
+      border-top: 1px solid var(--border);
+    }
+    .tool-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .tool-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.05s;
+    }
+    .tool-btn:active {
+      transform: scale(0.97);
+    }
+    .tool-btn.is-recording {
+      background: var(--success-bg);
+      color: var(--success);
+      border-color: var(--success);
+    }
+    .char-count {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 14px;
+      padding-bottom: max(14px, env(safe-area-inset-bottom, 14px));
+    }
+    .btn {
+      height: 48px;
+      padding: 0 14px;
+      border-radius: 12px;
+      font-size: 14.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      cursor: pointer;
+      border: none;
+      transition: all 0.15s ease;
+    }
+    .btn:active {
+      transform: scale(0.98);
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--primary-fg);
+      grid-column: span 1;
+    }
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .status-toast {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 16px) + 90px);
+      left: 50%;
+      transform: translateX(-50%) translateY(30px);
+      opacity: 0;
+      pointer-events: none;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 24px;
+      font-size: 14px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.16);
+      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 100;
+    }
+    .status-toast.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+    .state-overlay {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 40px 20px;
+      flex: 1;
+    }
+    .state-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: var(--success-bg);
+      color: var(--success);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+    .state-title {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .state-desc {
+      font-size: 14px;
+      color: var(--muted);
+      max-width: 320px;
+      line-height: 1.5;
+      margin-bottom: 24px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">Drop Remote Input</div>
+        <div class="encryption-pill" id="encryptionStatus">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+          Zero-Knowledge Encrypted
+        </div>
+      </div>
+    </div>
+    <div class="pin-badge" id="pinBadge">PIN: ----</div>
+  </header>
+
+  <main id="mainContainer">
+    <div class="input-zone" id="inputZone">
+      <textarea id="editor" class="editor" placeholder="Tap anywhere to type or dictate speech into your PC input...&#10;&#10;Supports passwords, OTP codes, links, or long voice dictations." autofocus></textarea>
+      <div class="toolbar">
+        <div class="tool-btn-group">
+          <button class="tool-btn" id="pasteBtn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>
+            Paste
+          </button>
+          <button class="tool-btn" id="micBtn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>
+            <span id="micLabel">Voice</span>
+          </button>
+          <button class="tool-btn" id="clearBtn" type="button" style="display:none;">Clear</button>
+        </div>
+        <span class="char-count" id="charCount">0 chars</span>
+      </div>
+    </div>
+
+    <div class="actions-grid">
+      <button class="btn btn-secondary" id="keepTypingBtn" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"></path></svg>
+        <span>Keep Typing</span>
+      </button>
+      <button class="btn btn-primary" id="sendDoneBtn" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+        <span>Send to PC</span>
+      </button>
+    </div>
+  </main>
+
+  <div class="state-overlay" id="doneOverlay">
+    <div class="state-icon">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+    </div>
+    <div class="state-title">Sent to your PC!</div>
+    <div class="state-desc">The text was decrypted and inserted directly into the input field on your computer.</div>
+    <button class="btn btn-secondary" id="sendAnotherBtn" type="button" style="max-width:200px;">Send Another</button>
+  </div>
+
+  <div class="status-toast" id="toast"></div>
+
+  <script>
+    (function() {
+      // 1. PIN & Secret Extraction
+      let pin = '';
+      const pathParts = window.location.pathname.split('/').filter(Boolean);
+      // Handles /type/K9W2 or /type?pin=K9W2
+      if (pathParts.length >= 2 && pathParts[0] === 'type') {
+        pin = pathParts[1].toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      }
+      if (!pin) {
+        const urlParams = new URLSearchParams(window.location.search);
+        pin = (urlParams.get('pin') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      }
+
+      // Extract raw encryption key strictly from URL fragment (#key=...)
+      let secretKeyB64 = '';
+      const hash = window.location.hash || '';
+      const keyMatch = hash.match(/(?:#|&)key=([A-Za-z0-9_-]+)/);
+      if (keyMatch) {
+        secretKeyB64 = keyMatch[1];
+      }
+
+      const pinBadge = document.getElementById('pinBadge');
+      const encryptionStatus = document.getElementById('encryptionStatus');
+      const editor = document.getElementById('editor');
+      const inputZone = document.getElementById('inputZone');
+      const charCount = document.getElementById('charCount');
+      const clearBtn = document.getElementById('clearBtn');
+      const pasteBtn = document.getElementById('pasteBtn');
+      const micBtn = document.getElementById('micBtn');
+      const micLabel = document.getElementById('micLabel');
+      const sendDoneBtn = document.getElementById('sendDoneBtn');
+      const keepTypingBtn = document.getElementById('keepTypingBtn');
+      const toast = document.getElementById('toast');
+      const doneOverlay = document.getElementById('doneOverlay');
+      const mainContainer = document.getElementById('mainContainer');
+      const sendAnotherBtn = document.getElementById('sendAnotherBtn');
+
+      if (pin) {
+        pinBadge.textContent = 'PIN: ' + pin;
+      } else {
+        pinBadge.textContent = 'NO PIN';
+      }
+
+      if (!secretKeyB64) {
+        encryptionStatus.innerHTML = '<span style="color:var(--muted)">Standard Mode (No #key fragment)</span>';
+      }
+
+      // Base64URL to Uint8Array
+      function b64UrlToBytes(str) {
+        let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+
+      // Uint8Array to Base64URL
+      function bytesToB64Url(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+      }
+
+      // Web Crypto AES-GCM Encrypt
+      async function encryptPayload(text, keepAlive) {
+        const payloadObj = {
+          text: text,
+          keepAlive: Boolean(keepAlive),
+          timestamp: Date.now()
+        };
+        const rawJson = JSON.stringify(payloadObj);
+        const encoded = new TextEncoder().encode(rawJson);
+
+        if (!secretKeyB64) {
+          // If no secret key provided in fragment, return plaintext json
+          return { data: rawJson, isEncrypted: false };
+        }
+
+        const keyBytes = b64UrlToBytes(secretKeyB64);
+        const cryptoKey = await crypto.subtle.importKey(
+          'raw',
+          keyBytes,
+          { name: 'AES-GCM' },
+          false,
+          ['encrypt']
+        );
+
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const ciphertextBuffer = await crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv: iv },
+          cryptoKey,
+          encoded
+        );
+
+        const cipherBytes = new Uint8Array(ciphertextBuffer);
+        const wirePayload = bytesToB64Url(iv) + '.' + bytesToB64Url(cipherBytes);
+        return { data: wirePayload, isEncrypted: true };
+      }
+
+      function showToast(msg, duration = 2500) {
+        toast.textContent = msg;
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), duration);
+      }
+
+      function updateEditor() {
+        const len = editor.value.length;
+        charCount.textContent = len + (len === 1 ? ' char' : ' chars');
+        clearBtn.style.display = len > 0 ? 'inline-flex' : 'none';
+      }
+
+      // Tap anywhere in input zone to summon keyboard
+      inputZone.addEventListener('click', () => {
+        editor.focus();
+      });
+
+      editor.addEventListener('input', updateEditor);
+
+      clearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        editor.value = '';
+        updateEditor();
+        editor.focus();
+      });
+
+      // 1-Tap Clipboard Paste
+      pasteBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) {
+            editor.value = (editor.value ? editor.value + '\n' : '') + text;
+            updateEditor();
+            showToast('Pasted from clipboard');
+          } else {
+            showToast('Clipboard is empty');
+          }
+        } catch (err) {
+          showToast('Clipboard access denied. Tap to paste manually.');
+          editor.focus();
+        }
+      });
+
+      // Speech Recognition Voice Dictation
+      let recognition = null;
+      let isRecording = false;
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (SpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = navigator.language || 'en-US';
+
+        let speechBaseText = '';
+
+        recognition.onstart = () => {
+          isRecording = true;
+          speechBaseText = editor.value;
+          micLabel.textContent = 'Listening...';
+          micBtn.classList.add('is-recording');
+        };
+
+        recognition.onresult = (event) => {
+          let interimTranscript = '';
+          let finalTranscript = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+              finalTranscript += event.results[i][0].transcript;
+            } else {
+              interimTranscript += event.results[i][0].transcript;
+            }
+          }
+          const addition = (finalTranscript || interimTranscript).trim();
+          editor.value = speechBaseText ? speechBaseText + ' ' + addition : addition;
+          updateEditor();
+        };
+
+        recognition.onerror = () => {
+          stopRecording();
+        };
+
+        recognition.onend = () => {
+          stopRecording();
+        };
+
+        function stopRecording() {
+          isRecording = false;
+          micLabel.textContent = 'Voice';
+          micBtn.classList.remove('is-recording');
+        }
+
+        micBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (isRecording) {
+            recognition.stop();
+          } else {
+            try {
+              recognition.start();
+            } catch (err) {
+              stopRecording();
+            }
+          }
+        });
+      } else {
+        // Fallback for browsers without Web Speech API
+        micBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          editor.focus();
+          showToast('Use microphone on your mobile keyboard');
+        });
+      }
+
+      // Submission Pipeline
+      async function submitText(keepAlive = false) {
+        const text = editor.value;
+        if (!text && !keepAlive) {
+          showToast('Please type or dictate something first');
+          editor.focus();
+          return;
+        }
+        if (!pin) {
+          showToast('Missing Drop PIN in URL');
+          return;
+        }
+
+        const activeBtn = keepAlive ? keepTypingBtn : sendDoneBtn;
+        const origContent = activeBtn.innerHTML;
+        activeBtn.innerHTML = 'Sending...';
+        activeBtn.disabled = true;
+
+        try {
+          const { data: encryptedData, isEncrypted } = await encryptPayload(text, keepAlive);
+
+          const payload = {
+            customPin: pin,
+            text: encryptedData,
+            isEncrypted: isEncrypted,
+            burnAfterRead: true,
+            ttlSeconds: 120
+          };
+
+          let res = await fetch('/api/drop', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          // If this session owns the previous unconsumed PIN, revoke with stored uploadToken; otherwise wait briefly for PC poll
+          if (res.status === 409) {
+            let token = '';
+            try { token = sessionStorage.getItem('atmr_type_tok_' + pin) || ''; } catch (_) {}
+            if (token) {
+              await fetch('/api/drop/' + pin, {
+                method: 'DELETE',
+                headers: { 'X-Upload-Token': token }
+              }).catch(() => null);
+            } else {
+              await new Promise(r => setTimeout(r, 650));
+            }
+            res = await fetch('/api/drop', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+          }
+
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || ('HTTP ' + res.status));
+          }
+          const created = await res.json().catch(() => ({}));
+          if (created && created.uploadToken) {
+            try { sessionStorage.setItem('atmr_type_tok_' + pin, created.uploadToken); } catch (_) {}
+          }
+
+          if (navigator.vibrate) navigator.vibrate([40]);
+
+          if (keepAlive) {
+            editor.value = '';
+            updateEditor();
+            showToast('Sent! Ready for next text');
+            editor.focus();
+          } else {
+            mainContainer.style.display = 'none';
+            doneOverlay.style.display = 'flex';
+          }
+        } catch (err) {
+          showToast('Failed to send: ' + (err.message || 'Network error'));
+        } finally {
+          activeBtn.innerHTML = origContent;
+          activeBtn.disabled = false;
+        }
+      }
+
+      sendDoneBtn.addEventListener('click', () => submitText(false));
+      keepTypingBtn.addEventListener('click', () => submitText(true));
+
+      sendAnotherBtn.addEventListener('click', () => {
+        doneOverlay.style.display = 'none';
+        mainContainer.style.display = 'flex';
+        editor.value = '';
+        updateEditor();
+        editor.focus();
+      });
+
+      // Initial focus
+      setTimeout(() => {
+        editor.focus();
+      }, 100);
+    })();
+  </script>
+</body>
+</html>

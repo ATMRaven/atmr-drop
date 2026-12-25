@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.webkit.URLUtil;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 
 public class MainActivity extends BridgeActivity {
     private SendIntentPlugin sendIntentPlugin;
@@ -19,8 +20,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FileDownloaderPlugin.class);
         super.onCreate(savedInstanceState);
 
-        sendIntentPlugin = (SendIntentPlugin) getBridge().getPlugin("SendIntent").getInstance();
-        if (sendIntentPlugin != null) {
+        PluginHandle sendHandle = getBridge() != null ? getBridge().getPlugin("SendIntent") : null;
+        if (sendHandle != null && sendHandle.getInstance() instanceof SendIntentPlugin) {
+            sendIntentPlugin = (SendIntentPlugin) sendHandle.getInstance();
             sendIntentPlugin.handleSendIntent(getIntent());
         }
 
@@ -43,10 +45,14 @@ public class MainActivity extends BridgeActivity {
 
                             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
                             if (dm != null) {
-                                String filename = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                                String rawFilename = URLUtil.guessFileName(url, contentDisposition, mimetype);
+                                String filename = rawFilename != null ? rawFilename.replaceAll("[/\\\\:*?\"<>|]", "_").trim() : ("download_" + System.currentTimeMillis());
+                                if (filename.isEmpty()) filename = "download_" + System.currentTimeMillis();
                                 DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
                                 req.setTitle(filename);
                                 req.setDescription("Downloading file");
+                                req.setAllowedOverMetered(true);
+                                req.setAllowedOverRoaming(true);
                                 req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
                                 req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
                                 if (mimetype != null && !mimetype.isEmpty()) {

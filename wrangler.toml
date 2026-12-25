@@ -7,6 +7,15 @@ compatibility_flags = ["nodejs_compat"]
 directory = "./public"
 binding = "ASSETS"
 
-[[kv_namespaces]]
-binding = "ATMR_DROP_KV"
-id = "0edc2a27d1b742cb8d8c4449decb37f2"
+[vars]
+SANITY_PROJECT_ID = "euj2nlmm"
+SANITY_DATASET = "atmr-drop"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "atmr-drop-db"
+database_id = "9b912b8f-bd43-4430-b502-5758b58bc268"
+migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/15 * * * *"]

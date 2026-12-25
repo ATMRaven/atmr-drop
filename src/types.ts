@@ -4,10 +4,11 @@ export interface FileEntry {
   path?: string; // Relative directory path for folder uploads
   size: number;
   type: string;
-  kvKey?: string;
   chunkCount?: number;
   chunkSize?: number;
-  inlineDataBase64?: string; // Zero-write inline storage for small files (<2MB)
+  e2eeMode?: 'single' | 'chunked-v2';
+  inlineDataBase64?: string; // Stripped from public API responses
+  storageBackend?: 'd1-inline' | 'sanity-cdn';
   compressed?: string; // Optional compression algorithm e.g. 'gzip'
 }
 
@@ -28,6 +29,22 @@ export interface DropMetadata {
   files: FileEntry[];
   creator: string;
   etag?: string;
+  uploadTokenHash?: string; // SHA-256 hex of upload token for write auth
+  storageId: string; // Mandatory 128-bit unguessable storage namespace preventing chunk collision on code reuse
+  downloadTokenHash?: string; // SHA-256 hex of download token issued on burn-after-read retrieval
+}
+
+export interface ApiKeyRecord {
+  keyHash: string;
+  keyPrefix: string;
+  name: string;
+  createdAt: number;
+  expiresAt?: number | null;
+  tier: 'developer' | 'standard' | 'unlimited';
+  rateLimit: number;
+  totalRequests: number;
+  lastUsedAt?: number | null;
+  permissions: string[];
 }
 
 export interface SystemStatusResponse {
@@ -36,12 +53,20 @@ export interface SystemStatusResponse {
   version: string;
   timestamp: number;
   cfColo?: string;
+  storageArchitecture: {
+    metadataDatabase: string;
+    binaryStorage: string;
+    sanityConfigured: boolean;
+    d1Configured: boolean;
+  };
   features: {
     zeroKnowledgeE2EE: boolean;
+    chunkedE2EEv2: boolean;
     webRTCDataChannels: boolean;
     directionalMailboxes: boolean;
     resumableRangeRequests: boolean;
-    zeroListKVArchitecture: boolean;
+    acidD1Transactions: boolean;
+    sanityBackboneStreaming: boolean;
     deltaSignaling: boolean;
     bruteForceProtection: boolean;
     zeroKvHashDrops?: boolean;
@@ -53,6 +78,7 @@ export interface SystemStatusResponse {
     maxFilesPerDrop: number;
     maxTextPayloadBytes: number;
     chunkSizeBytes: number;
+    d1InlineThresholdBytes: number;
   };
 }
 
@@ -71,6 +97,7 @@ export interface CreateDropRequest {
     size: number;
     chunkCount?: number;
     chunkSize?: number;
+    e2eeMode?: 'single' | 'chunked-v2';
     dataBase64?: string;
     inlineDataBase64?: string;
     compressed?: string;
@@ -86,7 +113,11 @@ export interface WebRTCSignal {
 }
 
 export interface Env {
-  ATMR_DROP_KV: KVNamespace;
-  ATMR_DROP_R2?: R2Bucket;
+  DB: D1Database;
   ASSETS?: Fetcher;
+  GITHUB_TOKEN?: string;
+  SANITY_API_TOKEN?: string;
+  SANITY_PROJECT_ID?: string;
+  SANITY_DATASET?: string;
+  APK_DEPLOY_KEY?: string;
 }

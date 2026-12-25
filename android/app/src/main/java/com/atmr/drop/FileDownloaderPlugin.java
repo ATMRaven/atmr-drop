@@ -121,6 +121,24 @@ public class FileDownloaderPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestMicrophonePermission(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("microphone", call, "micPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void micPermissionCallback(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("granted", getPermissionState("microphone") == PermissionState.GRANTED);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void openAppSettings(PluginCall call) {
         try {
             Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
@@ -345,6 +363,19 @@ public class FileDownloaderPlugin extends Plugin {
             DownloadManager.Request request = new DownloadManager.Request(downloadUri);
             request.setTitle(filename);
             request.setDescription("Downloading " + filename);
+            request.setAllowedOverMetered(true);
+            request.setAllowedOverRoaming(true);
+            JSObject headers = call.getObject("headers");
+            if (headers != null) {
+                java.util.Iterator<String> keys = headers.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String val = headers.getString(key);
+                    if (val != null) {
+                        request.addRequestHeader(key, val);
+                    }
+                }
+            }
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
             if (mimeType != null && !mimeType.isEmpty()) {

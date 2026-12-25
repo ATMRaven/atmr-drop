@@ -27,10 +27,15 @@ cert.setIssuer(attrs);
 cert.sign(keys.privateKey, forge.md.sha256.create());
 
 console.log('Packaging into PKCS#12 (.p12 / .keystore)...');
+const ksPass = process.env.ATMR_KEYSTORE_PASSWORD;
+if (!ksPass) {
+  console.error('Set ATMR_KEYSTORE_PASSWORD environment variable before generating keystore.');
+  process.exit(1);
+}
 const p12Asn1 = forge.pkcs12.toPkcs12Asn1(
   keys.privateKey,
   [cert],
-  'atmr-drop-key-pass',
+  ksPass,
   {
     algorithm: '3des',
     friendlyName: 'atmr-drop-key',

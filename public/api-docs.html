@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ATMR Drop — REST API Reference</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>
+    (function() {
+      try {
+        if (localStorage.getItem('atmr_drop_theme') === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #F6F7F9;
+      --nav-bg: rgba(246, 247, 249, 0.88);
+      --card: #FFFFFF;
+      --card-muted: #F8FAFC;
+      --border: rgba(15, 23, 42, 0.09);
+      --text: #0F172A;
+      --text-strong: #090D16;
+      --muted: #475569;
+      --accent: #0071E3;
+      --accent-tint: rgba(0, 113, 227, 0.08);
+      --accent-border: rgba(0, 113, 227, 0.24);
+      --green: #059669;
+      --green-tint: rgba(5, 150, 105, 0.10);
+      --green-border: rgba(5, 150, 105, 0.28);
+      --amber: #D97706;
+      --amber-tint: rgba(217, 119, 6, 0.10);
+      --amber-border: rgba(217, 119, 6, 0.28);
+      --red: #DC2626;
+      --red-tint: rgba(220, 38, 38, 0.08);
+      --red-border: rgba(220, 38, 38, 0.26);
+      --code-bg: #F8FAFC;
+      --code-text: #1E293B;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -8px rgba(15, 23, 42, 0.07);
+    }
+    [data-theme="dark"] {
+      --bg: #0B0E14;
+      --nav-bg: rgba(11, 14, 20, 0.88);
+      --card: #141821;
+      --card-muted: #1A202C;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #F1F5F9;
+      --text-strong: #FFFFFF;
+      --muted: #94A3B8;
+      --accent: #38BDF8;
+      --accent-tint: rgba(56, 189, 248, 0.12);
+      --accent-border: rgba(56, 189, 248, 0.28);
+      --green: #34D399;
+      --green-tint: rgba(52, 211, 153, 0.12);
+      --green-border: rgba(52, 211, 153, 0.30);
+      --amber: #FBBF24;
+      --amber-tint: rgba(251, 191, 36, 0.12);
+      --amber-border: rgba(251, 191, 36, 0.30);
+      --red: #F87171;
+      --red-tint: rgba(248, 113, 113, 0.12);
+      --red-border: rgba(248, 113, 113, 0.30);
+      --code-bg: #0D1118;
+      --code-text: #CBD5E1;
+      --shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.5);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.6;
+      padding: 0 0 64px 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    .nav-bar {
+      position: sticky;
+      top: 0;
+      background: var(--nav-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 50;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--text-strong);
+      text-decoration: none;
+    }
+    .brand svg { color: var(--accent); }
+    .nav-links { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .nav-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      text-decoration: none;
+      color: var(--text);
+      background: var(--card);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .nav-btn:hover { background: var(--accent-tint); border-color: var(--accent-border); color: var(--accent); }
+    .nav-btn:focus-visible, .copy-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .container {
+      max-width: 920px;
+      margin: 40px auto 0;
+      padding: 0 20px;
+    }
+    .hero { margin-bottom: 36px; }
+    .hero h1 { font-size: 2.15rem; font-weight: 700; letter-spacing: -0.03em; margin-bottom: 10px; color: var(--text-strong); }
+    .hero p { font-size: 1.02rem; color: var(--muted); max-width: 680px; }
+    .meta-pills { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+    .meta-pill {
+      font-size: 0.74rem;
+      padding: 4px 11px;
+      border-radius: 9999px;
+      background: var(--accent-tint);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 500;
+    }
+    .section-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-strong);
+      margin: 34px 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+    }
+    .endpoint-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .method-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      text-transform: uppercase;
+    }
+    .method-post { background: var(--accent-tint); color: var(--accent); border: 1px solid var(--accent-border); }
+    .method-put { background: var(--amber-tint); color: var(--amber); border: 1px solid var(--amber-border); }
+    .method-get { background: var(--green-tint); color: var(--green); border: 1px solid var(--green-border); }
+    .method-delete { background: var(--red-tint); color: var(--red); border: 1px solid var(--red-border); }
+    .endpoint-path {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--text-strong);
+      word-break: break-all;
+    }
+    .endpoint-desc { font-size: 0.88rem; color: var(--muted); margin-bottom: 14px; }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.79rem;
+      color: var(--code-text);
+      margin: 10px 0 0;
+      position: relative;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 0.7rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .copy-btn:hover { color: var(--text-strong); border-color: var(--accent-border); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 14px;
+      font-size: 0.82rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 0.03em; }
+    td code, p code { font-family: 'JetBrains Mono', monospace; color: var(--accent); background: var(--accent-tint); padding: 2px 5px; border-radius: 4px; font-size: 0.78rem; }
+  </style>
+</head>
+<body>
+  <nav class="nav-bar">
+    <a href="/" class="brand">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+      <span>ATMR Drop API</span>
+    </a>
+    <div class="nav-links">
+      <button type="button" id="themeToggle" class="nav-btn" aria-label="Toggle color theme">Theme</button>
+      <a href="/" class="nav-btn">Open App</a>
+      <a href="/metrics" class="nav-btn">System Quota</a>
+      <a href="/agent-spec.html" class="nav-btn">AGENT.md Spec</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <div class="hero">
+      <h1>Programmatic REST API</h1>
+      <p>Zero-login, high-speed cross-device file and text transfer powered by Cloudflare Workers edge, D1 SQLite metadata, and Sanity CDN binary chunk streaming.</p>
+      <div class="meta-pills">
+        <span class="meta-pill">Base: https://drop.atmr.workers.dev</span>
+        <span class="meta-pill">Quota: 120 req/min with API key</span>
+        <span class="meta-pill">v2.1.0 (D1 + Sanity)</span>
+      </div>
+    </div>
+
+    <h2 class="section-title">Authentication &amp; Tokens</h2>
+    <div class="card">
+      <p style="font-size: 0.88rem; color: var(--muted); margin-bottom: 12px;">
+        Generate an API key in the web app or via <code>POST /api/keys/generate</code>. Key hashes are stored in Cloudflare D1 using SHA-256. Pass keys via header:
+      </p>
+      <pre><code>Authorization: Bearer atmr_live_YOUR_KEY_HERE
+# Or
+X-API-Key: atmr_live_YOUR_KEY_HERE</code></pre>
+      <p style="font-size: 0.84rem; color: var(--muted); margin-top: 12px;">
+        Drop ownership and single-burn downloads use short-lived cryptographic capability tokens: send <code>X-Upload-Token</code> when uploading chunks, completing files, or deleting drops, and send <code>X-Download-Token</code> (or <code>?dt=...</code>) returned by <code>GET /api/drop/:code</code> when fetching files.
+      </p>
+    </div>
+
+    <h2 class="section-title">API Endpoints</h2>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-post">POST</span>
+        <span class="endpoint-path">/api/drop</span>
+      </div>
+      <p class="endpoint-desc">Create a drop manifest containing a text note, small inline files (&le; 128 KB), or multi-chunk file declarations for Sanity CDN streaming.</p>
+      <table>
+        <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>text</code></td><td>string</td><td>Optional note, link, or E2EE ciphertext</td></tr>
+          <tr><td><code>customPin</code></td><td>string</td><td>Optional 4-character alphanumeric vanity code</td></tr>
+          <tr><td><code>ttlSeconds</code></td><td>number</td><td>Expiration in seconds (60–86400; capped at 3600 for &gt; 1 GB drops)</td></tr>
+          <tr><td><code>burnAfterRead</code></td><td>boolean</td><td>Atomic single-retrieval burn lock on D1</td></tr>
+          <tr><td><code>e2eeMode</code></td><td>string</td><td><code>"single"</code> or <code>"chunked-v2"</code> for multi-chunk E2EE</td></tr>
+        </tbody>
+      </table>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -X POST https://drop.atmr.workers.dev/api/drop \
+  -H "Authorization: Bearer atmr_live_YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Hello from API v2.1", "ttlSeconds": 900}'</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-put">PUT</span>
+        <span class="endpoint-path">/api/drop/:code/file/:fileId/chunk/:chunkIndex</span>
+      </div>
+      <p class="endpoint-desc">Stream raw binary chunk bytes (up to 24 MiB) directly into Sanity Asset Storage. Requires <code>X-Upload-Token</code> from creation response.</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -X PUT https://drop.atmr.workers.dev/api/drop/7K2A/file/f_01/chunk/0 \
+  -H "X-Upload-Token: YOUR_UPLOAD_TOKEN" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @payload.bin</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-post">POST</span>
+        <span class="endpoint-path">/api/drop/:code/file/:fileId/complete</span>
+      </div>
+      <p class="endpoint-desc">Commit all uploaded chunks for a file in D1 and verify byte integrity before receivers can download it. Requires <code>X-Upload-Token</code>.</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -X POST https://drop.atmr.workers.dev/api/drop/7K2A/file/f_01/complete \
+  -H "X-Upload-Token: YOUR_UPLOAD_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"chunkCount": 1}'</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-get">GET</span>
+        <span class="endpoint-path">/api/drop/:code</span>
+      </div>
+      <p class="endpoint-desc">Retrieve drop metadata, inline small files, and a scoped <code>downloadToken</code>. Add <code>?peek=true</code> to inspect without consuming a burn lock.</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl https://drop.atmr.workers.dev/api/drop/7K2A \
+  -H "Authorization: Bearer atmr_live_YOUR_KEY"</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-get">GET</span>
+        <span class="endpoint-path">/api/file/:code/:fileId</span>
+      </div>
+      <p class="endpoint-desc">Stream assembled or byte-ranged (<code>Range</code> HTTP 206) file bytes from D1 inline storage or Sanity CDN. Supports <code>X-Download-Token</code> or <code>?dt=...</code>.</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -L "https://drop.atmr.workers.dev/api/file/7K2A/f_01?download=true&dt=DOWNLOAD_TOKEN" -o output.bin</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-delete">DELETE</span>
+        <span class="endpoint-path">/api/drop/:code</span>
+      </div>
+      <p class="endpoint-desc">Purge D1 metadata and delete associated binary chunk assets from Sanity CDN immediately. Requires <code>X-Upload-Token</code>.</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -X DELETE https://drop.atmr.workers.dev/api/drop/7K2A \
+  -H "X-Upload-Token: YOUR_UPLOAD_TOKEN"</code></pre>
+    </div>
+
+    <div class="card">
+      <div class="endpoint-header">
+        <span class="method-badge method-post">POST</span>
+        <span class="endpoint-path">/api/keys/generate</span>
+      </div>
+      <p class="endpoint-desc">Create an API key with 120 req/min rate limit, and revoke keys via <code>DELETE /api/keys/revoke</code> (with <code>Authorization</code> or <code>X-API-Key</code> header).</p>
+      <pre><button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText)">Copy</button><code>curl -X POST https://drop.atmr.workers.dev/api/keys/generate \
+  -H "Content-Type: application/json" \
+  -d '{"name": "My Agent"}'</code></pre>
+    </div>
+  </div>
+  <script>
+    (function() {
+      const btn = document.getElementById('themeToggle');
+      function syncLabel() {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        btn.textContent = isDark ? 'Light Mode' : 'Dark Mode';
+      }
+      btn.addEventListener('click', function() {
+        const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+        else document.documentElement.removeAttribute('data-theme');
+        try { localStorage.setItem('atmr_drop_theme', next); } catch (_) {}
+        syncLabel();
+      });
+      syncLabel();
+    })();
+  </script>
+</body>
+</html>

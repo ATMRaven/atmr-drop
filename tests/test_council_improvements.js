@@ -3,17 +3,15 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 
 const CHROMIUM_PATH = 'C:\\Users\\acer nitro\\.gemini\\tools\\chromium\\chrome.exe';
-const BASE_URL = 'http://127.0.0.1:8787';
+const BASE_URL = process.env.ATMR_DROP_BASE_URL || 'https://drop.atmr.workers.dev';
 
 async function run() {
-  console.log('--- TEST 1: Burn-After-Reading File Download Grace Period ---');
-  await fetch(BASE_URL + '/api/drop/BURN', { method: 'DELETE' }).catch(() => {});
+  console.log('--- TEST 1: Burn-After-Reading File Download Token Enforcement ---');
   const payload = Buffer.from('Sensitive secret burned file content').toString('base64');
   const cRes = await fetch(BASE_URL + '/api/drop', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      customPin: 'BURN',
       text: 'Burn note',
       burnAfterRead: true,
       ttlSeconds: 300,
@@ -21,17 +19,28 @@ async function run() {
     })
   });
   assert.strictEqual(cRes.status, 200);
-  const gRes = await fetch(BASE_URL + '/api/drop/BURN');
+  const created = await cRes.json();
+  const pin = created.code;
+  const gRes = await fetch(`${BASE_URL}/api/drop/${pin}`);
   assert.strictEqual(gRes.status, 200);
-  const fRes = await fetch(BASE_URL + '/api/file/BURN/f_b1');
+  const gJson = await gRes.json();
+  const dlTok = gJson.downloadToken;
+  assert(dlTok, 'downloadToken must be issued on burn-after-read open');
+
+  const unauthFile = await fetch(`${BASE_URL}/api/file/${pin}/${gJson.drop.files[0].id}`);
+  assert.strictEqual(unauthFile.status, 403, 'Burn file without download token must return 403');
+
+  const fRes = await fetch(`${BASE_URL}/api/file/${pin}/${gJson.drop.files[0].id}`, {
+    headers: { 'X-Download-Token': dlTok }
+  });
   assert.strictEqual(fRes.status, 200);
   const text = await fRes.text();
   assert.strictEqual(text, 'Sensitive secret burned file content');
-  console.log('  ? Burn-after-reading file download succeeded during grace period!');
+  console.log('  ✓ Burn-after-reading file download succeeded with scoped download token!');
 
-  const gRes2 = await fetch(BASE_URL + '/api/drop/BURN');
+  const gRes2 = await fetch(`${BASE_URL}/api/drop/${pin}`);
   assert.strictEqual(gRes2.status, 404);
-  console.log('  ? Subsequent retrieval of burned drop correctly rejected with 404!');
+  console.log('  ✓ Subsequent retrieval of burned drop correctly rejected with 404!');
 
   console.log('\n--- TEST 2: Standalone Chromium Visual Inspection & Zero-Crash Test ---');
   const browser = await puppeteer.launch({
@@ -44,9 +53,8 @@ async function run() {
   await page.setViewport({ width: 1280, height: 800 });
   await page.goto(BASE_URL, { waitUntil: 'networkidle0' });
   const title = await page.title();
-  console.log('  ? Web app loaded in standalone Chromium:', title);
+  console.log('  ✓ Web app loaded in standalone Chromium:', title);
 
-  // Test 200KB byte processing without call stack overflow
   const callStackTest = await page.evaluate(() => {
     try {
       const bigBytes = new Uint8Array(200000);
@@ -57,14 +65,10 @@ async function run() {
     }
   });
   assert(callStackTest.success, '200KB byte processing should succeed');
-  console.log('  ? 200KB buffer processed without call stack overflow!');
-
-  const screenshotPath = 'screenshot_verified_v2.png';
-  await page.screenshot({ path: screenshotPath });
-  console.log('  ? Fresh visual screenshot captured and saved:', screenshotPath);
+  console.log('  ✓ 200KB buffer processed without call stack overflow!');
 
   await browser.close();
-  console.log('\n?? ALL COUNCIL ENHANCEMENT TESTS PASSED 100%!');
+  console.log('\nALL COUNCIL ENHANCEMENT TESTS PASSED 100%!');
 }
 
 run().catch(e => {

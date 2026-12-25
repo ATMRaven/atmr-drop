@@ -1,16 +1,37 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
-const https = require('https');
+
+function loadCredential(name) {
+  if (process.env[name]) return process.env[name];
+  const envFile = path.join('C:\\Users\\acer nitro\\.gemini\\config\\credentials.env');
+  if (fs.existsSync(envFile)) {
+    const lines = fs.readFileSync(envFile, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq > 0 && trimmed.slice(0, eq).trim() === name) {
+        return trimmed.slice(eq + 1).trim();
+      }
+    }
+  }
+  return '';
+}
 
 const rootDir = path.join(__dirname, '..');
 const apkPath = path.join(rootDir, 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
-const version = '2.0.2';
-const uploadKey = 'atmr_drop_deploy_key_2026';
+const pkg = require(path.join(rootDir, 'package.json'));
+const version = pkg.version || '2.1.0';
+const uploadKey = loadCredential('ATMR_APK_DEPLOY_KEY');
 
 async function main() {
-  console.log('🚀 Step 1: Deploying Worker to Cloudflare edge...');
+  if (!uploadKey) {
+    console.error('Missing ATMR_APK_DEPLOY_KEY in environment or credentials.env');
+    process.exit(1);
+  }
+
+  console.log('Step 1: Deploying Worker to Cloudflare edge...');
   const deployRes = spawnSync('npx.cmd', ['wrangler', 'deploy'], {
     cwd: rootDir,
     stdio: 'inherit',
@@ -18,60 +39,60 @@ async function main() {
   });
 
   if (deployRes.status !== 0) {
-    console.error('❌ wrangler deploy failed with code:', deployRes.status);
+    console.error('wrangler deploy failed with code:', deployRes.status);
     process.exit(deployRes.status || 1);
   }
-  console.log('✅ Worker deployed successfully to https://drop.atmr.workers.dev');
+  console.log('Worker deployed successfully to https://drop.atmr.workers.dev');
 
-  console.log('\n🚀 Step 2: Uploading Android APK binary to Cloudflare KV...');
+  console.log('\nStep 2: Uploading Android APK binary to D1 + Sanity Storage...');
   if (!fs.existsSync(apkPath)) {
-    console.error('❌ APK not found at:', apkPath);
+    console.error('APK not found at:', apkPath);
     process.exit(1);
   }
 
   const apkBuffer = fs.readFileSync(apkPath);
-  console.log(`📦 Reading APK: ${(apkBuffer.length / (1024 * 1024)).toFixed(2)} MB (${apkBuffer.length} bytes)`);
+  console.log(`Reading APK: ${(apkBuffer.length / (1024 * 1024)).toFixed(2)} MB (${apkBuffer.length} bytes)`);
 
   const notes = encodeURIComponent(
-    '• Native Android File Downloader: Explicit storage & notification runtime permissions, DownloadManager integration, and MediaStore.Downloads saving\n' +
-    '• Direct Saving to Phone Downloads: Blobs, encrypted drops, and ZIPs save straight to public Downloads directory\n' +
-    '• Bulletproof In-App APK Updater: Automatic "Install unknown apps" permission detection and prompt\n' +
-    '• Zero-KV Hash Drops: 100% serverless, zero database writes, infinite daily drops using self-contained compressed URL fragments\n' +
-    '• 24 MB Max Chunk Engine: Slashing database write operations by ~60%'
+    '• Cloudflare D1 + Sanity CDN Backbone: 100x daily DB writes, atomic burn-after-read SQL locks, and 100 GB Sanity CDN streaming\n' +
+    '• Swiss Light & Pro Graphite Themes: Light mode default with theme toggle synced to Android status bar\n' +
+    '• Chunked E2EE v2 & Android Share Fix: Fixed multi-chunk AES-256-GCM encryption and >10 MB Share Sheet transfers'
   );
 
-  const uploadUrl = `https://drop.atmr.workers.dev/api/apk/upload?version=${version}&key=${uploadKey}&notes=${notes}`;
+  const uploadUrl = `https://drop.atmr.workers.dev/api/apk/upload?version=${encodeURIComponent(version)}&notes=${notes}`;
 
   const uploadRes = await fetch(uploadUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/vnd.android.package-archive',
-      'Content-Length': apkBuffer.length.toString()
+      'Content-Length': apkBuffer.length.toString(),
+      'X-Deploy-Key': uploadKey
     },
     body: apkBuffer
   });
 
   const uploadJson = await uploadRes.json();
-  console.log('📡 KV Upload Response:', uploadJson);
+  console.log('APK Upload Response:', uploadJson);
 
   if (!uploadRes.ok || !uploadJson.success) {
-    console.error('❌ APK upload to KV failed:', uploadJson);
+    console.error('APK upload failed:', uploadJson);
     process.exit(1);
   }
-  console.log(`✅ Successfully published APK v${version} to Cloudflare KV!`);
+  console.log(`Successfully published APK v${version}!`);
 
-  console.log('\n🚀 Step 3: Verifying live production endpoints...');
+  console.log('\nStep 3: Verifying live production endpoints...');
   const verRes = await fetch('https://drop.atmr.workers.dev/api/version');
   const verJson = await verRes.json();
-  console.log('📡 Live /api/version:', verJson);
+  console.log('Live /api/version:', verJson);
 
   const apkHeadRes = await fetch('https://drop.atmr.workers.dev/api/apk/latest', { method: 'HEAD' });
-  console.log('📡 Live /api/apk/latest status:', apkHeadRes.status, 'Content-Length:', apkHeadRes.headers.get('content-length'));
+  console.log('Live /api/apk/latest status:', apkHeadRes.status, 'Content-Length:', apkHeadRes.headers.get('content-length'));
 
   if (verJson.version === version && apkHeadRes.status === 200) {
-    console.log(`\n🎉 ALL SYSTEMS GO! Drop v${version} is live and fully verified!`);
+    console.log(`\nALL SYSTEMS GO! Drop v${version} is live and verified.`);
   } else {
-    console.warn('⚠️ Verification check discrepancy:', { verJson, status: apkHeadRes.status });
+    console.error('Verification discrepancy:', { verJson, status: apkHeadRes.status });
+    process.exit(1);
   }
 }
 

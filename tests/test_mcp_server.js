@@ -9,7 +9,9 @@ async function testMCPServer() {
   const serverScript = path.join(__dirname, '..', 'mcp-server', 'index.js');
 
   const proc = spawn('node', [serverScript], {
-    env: Object.assign({}, process.env, { ATMR_DROP_BASE_URL: 'http://127.0.0.1:8787' }),
+    env: Object.assign({}, process.env, {
+      ATMR_DROP_BASE_URL: process.env.ATMR_DROP_BASE_URL || 'https://drop.atmr.workers.dev'
+    }),
     stdio: ['pipe', 'pipe', 'inherit']
   });
 
@@ -52,7 +54,7 @@ async function testMCPServer() {
   console.log('\n--- 2. Testing tools/list ---');
   const listResult = await sendRPC('tools/list');
   console.log(`Discovered ${listResult.tools.length} MCP tools:`, listResult.tools.map(t => t.name));
-  assert.strictEqual(listResult.tools.length, 6, 'Must expose 6 MCP tools');
+  assert.strictEqual(listResult.tools.length, 12, 'Must expose 12 MCP tools');
 
   // 3. Call drop_send_text
   console.log('\n--- 3. Testing drop_send_text ---');

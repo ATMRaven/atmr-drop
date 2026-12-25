@@ -1,5 +1,5 @@
 // Drop PWA Service Worker
-const CACHE_NAME = 'drop-pwa-v2.0.3';
+const CACHE_NAME = 'drop-pwa-v2.2.0';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -8,6 +8,8 @@ const PRECACHE_ASSETS = [
   '/app.js',
   '/version.js',
   '/manifest.json',
+  '/metrics.html',
+  '/type.html',
   '/favicon.svg',
   '/vendor/qrcode.js',
   '/vendor/jszip.min.js',
@@ -43,8 +45,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // 1. Bypass Service Worker entirely for API calls and non-GET requests
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  // 1. Bypass Service Worker entirely for API calls, cross-origin requests (Sanity CDN, fonts), and non-GET requests
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
 
