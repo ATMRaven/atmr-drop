@@ -865,9 +865,9 @@
         <button type="button" id="btn-close-info" class="btn-modal-close" aria-label="Close">&times;</button>
       </div>
 
-      <div class="info-segmented-tabs" role="tablist">
-        <button type="button" id="tab-info-about" class="info-pill-btn active" role="tab" data-tab="about">Features</button>
-        <button type="button" id="tab-info-changelog" class="info-pill-btn" role="tab" data-tab="changelog">
+      <div class="info-segmented-tabs" role="tablist" aria-label="About Drop sections">
+        <button type="button" id="tab-info-about" class="info-pill-btn active" role="tab" aria-selected="true" aria-controls="info-tab-about" data-tab="about">Features</button>
+        <button type="button" id="tab-info-changelog" class="info-pill-btn" role="tab" aria-selected="false" aria-controls="info-tab-changelog" data-tab="changelog">
           <span>What's New</span>
           <span class="changelog-badge-new" id="info-new-badge">v2.2.2</span>
         </button>

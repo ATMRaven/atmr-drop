@@ -849,6 +849,83 @@
     return false;
   }
 
+  function closeTopmostModal() {
+    // 0. Header Popovers (Tools Menu / Desktop QR Popover)
+    if (closeHeaderPopovers()) return true;
+
+    // 0.5. Confirm Dialog
+    const confirmModal = document.getElementById('confirm-modal');
+    if (confirmModal && confirmModal.classList.contains('show')) {
+      resolveConfirmDialog(false);
+      return true;
+    }
+
+    // 1. Inspector Lightbox Modal
+    const inspectorModal = document.getElementById('inspector-modal');
+    if (inspectorModal && (inspectorModal.classList.contains('show') || inspectorModal.classList.contains('active'))) {
+      closeFileInspector();
+      return true;
+    }
+
+    // 2. Audio Recorder Modal
+    const audioModal = document.getElementById('audio-recorder-modal');
+    if (audioModal && (audioModal.classList.contains('show') || audioModal.classList.contains('active'))) {
+      closeAudioRecorder();
+      return true;
+    }
+
+    // 3. QR Scanner Viewfinder
+    const qrModal = document.getElementById('qr-scanner-modal');
+    if (qrModal && (qrModal.classList.contains('show') || qrModal.classList.contains('active'))) {
+      closeQrScanner();
+      return true;
+    }
+
+    // 4. Camera Viewfinder
+    const cameraModal = document.getElementById('camera-modal');
+    if (cameraModal && (cameraModal.classList.contains('show') || cameraModal.classList.contains('active'))) {
+      closeCamera();
+      return true;
+    }
+
+    // 5. Developer API Modal
+    const apiModalEl = document.getElementById('api-modal');
+    if (apiModalEl && (apiModalEl.classList.contains('show') || apiModalEl.classList.contains('active'))) {
+      apiModalEl.classList.remove('active', 'show');
+      apiModalEl.setAttribute('aria-hidden', 'true');
+      return true;
+    }
+
+    // 6. Info / About / Changelog Modal
+    const infoModal = document.getElementById('info-modal');
+    if (infoModal && (infoModal.classList.contains('show') || infoModal.classList.contains('active'))) {
+      infoModal.classList.remove('show', 'active');
+      infoModal.setAttribute('aria-hidden', 'true');
+      return true;
+    }
+
+    // 7. Vault History Modal
+    const historyModal = document.getElementById('history-modal');
+    if (historyModal && (historyModal.classList.contains('show') || historyModal.classList.contains('active'))) {
+      closeVaultHistory();
+      return true;
+    }
+
+    // 8. In-App Update Modal
+    const updateModal = document.getElementById('update-modal');
+    if (updateModal && (updateModal.classList.contains('show') || updateModal.classList.contains('active'))) {
+      if (updateModal.dataset.downloading === '1') {
+        showToast('Update download in progress...');
+        return true;
+      }
+      updateModal.classList.remove('show', 'active');
+      updateModal.setAttribute('aria-hidden', 'true');
+      return true;
+    }
+
+    return false;
+  }
+
   function renderApkQrCode() {
     const container = document.getElementById('apk-qr-canvas');
     if (!container || container._rendered) return;
@@ -941,11 +1018,7 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (confirmResolver) {
-          resolveConfirmDialog(false);
-          return;
-        }
-        closeHeaderPopovers();
+        closeTopmostModal();
       }
     });
   }
@@ -1061,9 +1134,30 @@
   function setupTabs() {
     tabSend.addEventListener('click', () => switchTab('send'));
     tabReceive.addEventListener('click', () => switchTab('receive'));
+
+    const tabs = [tabSend, tabReceive].filter(Boolean);
+    tabs.forEach((tabEl, idx) => {
+      tabEl.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+          const nextTab = tabs[nextIdx];
+          switchTab(nextTab === tabReceive ? 'receive' : 'send', { focusTab: true });
+          nextTab.focus();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          switchTab('send', { focusTab: true });
+          if (tabSend) tabSend.focus();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          switchTab('receive', { focusTab: true });
+          if (tabReceive) tabReceive.focus();
+        }
+      });
+    });
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, opts = {}) {
     triggerHaptic('light');
     activeTab = tab === 'receive' ? 'receive' : 'send';
     if (activeTab === 'send') {
@@ -1079,7 +1173,7 @@
       tabSend.setAttribute('aria-selected', 'false');
       showView('receive');
       setTimeout(() => {
-        if (pinCells[0]) pinCells[0].focus();
+        if (!opts.focusTab && pinCells[0]) pinCells[0].focus();
         checkClipboardForPin();
       }, 100);
     }
@@ -1127,7 +1221,12 @@
         pinClipboardHelper.classList.remove('hidden');
         if (btnPastePin) {
           btnPastePin.onclick = () => {
-            candidatePin.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
+            candidatePin.split('').forEach((c, i) => {
+              if (pinCells[i]) {
+                pinCells[i].value = c;
+                pinCells[i].classList.toggle('filled', Boolean(c));
+              }
+            });
             pinClipboardHelper.classList.add('hidden');
             fetchDropByPin(candidatePin);
           };
@@ -1153,6 +1252,7 @@
 
         const fullPin = getEnteredPin();
         if (fullPin.length === 4) {
+          if (pinClipboardHelper) pinClipboardHelper.classList.add('hidden');
           fetchDropByPin(fullPin);
         }
       });
@@ -1175,6 +1275,7 @@
       // Flawless 4-Character Alphanumeric Paste Handler
       cell.addEventListener('paste', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         const rawPaste = (e.clipboardData || window.clipboardData).getData('text').trim();
 
         // Check if full Zero-Database Drop link was pasted
@@ -1208,9 +1309,13 @@
 
         if (clean) {
           clean.split('').forEach((char, i) => {
-            if (pinCells[i]) pinCells[i].value = char;
+            if (pinCells[i]) {
+              pinCells[i].value = char;
+              pinCells[i].classList.toggle('filled', Boolean(char));
+            }
           });
           if (clean.length === 4) {
+            if (pinClipboardHelper) pinClipboardHelper.classList.add('hidden');
             pinCells[3].focus();
             fetchDropByPin(clean);
           } else if (pinCells[clean.length]) {
@@ -1223,7 +1328,9 @@
     btnFetchDrop.addEventListener('click', () => {
       const pin = getEnteredPin();
       if (pin.length !== 4) {
-        showToast('Please enter full 4-digit PIN');
+        showToast('Please enter the full 4-character code');
+        const firstEmpty = pinCells.find((c) => !c.value.trim());
+        if (firstEmpty) firstEmpty.focus();
         return;
       }
       fetchDropByPin(pin);
@@ -1267,6 +1374,7 @@
                 pinCells[i].classList.add('filled');
               }
             });
+            if (pinClipboardHelper) pinClipboardHelper.classList.add('hidden');
             fetchDropByPin(clean);
           } else {
             showToast('No 4-character drop code found in clipboard');
@@ -1418,12 +1526,16 @@
 
     if (pin && pin.length === 4) {
       pin.split('').forEach((char, i) => {
-        if (pinCells[i]) pinCells[i].value = char;
+        if (pinCells[i]) {
+          pinCells[i].value = char;
+          pinCells[i].classList.toggle('filled', Boolean(char));
+        }
       });
-      showToast(`Scanned PIN: ${pin}`);
+      if (pinClipboardHelper) pinClipboardHelper.classList.add('hidden');
+      showToast(`Scanned code: ${pin}`);
       fetchDropByPin(pin);
     } else {
-      showToast('Scanned QR does not contain a valid Drop PIN');
+      showToast('Scanned QR does not contain a valid Drop code');
     }
   }
 
@@ -1604,6 +1716,13 @@
     dropzone.addEventListener('click', (e) => {
       if (e.target.closest('#btn-camera') || e.target.closest('#btn-folder-snap') || e.target === fileInput || e.target === folderInput) return;
       fileInput.click();
+    });
+
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.target === dropzone && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        fileInput.click();
+      }
     });
 
     fileInput.addEventListener('change', () => {
@@ -1908,6 +2027,7 @@
         inputText.value = '';
         inputText.style.height = '92px';
         detectLiveInput();
+        if (checkZeroDb && checkZeroDb.checked) checkTotalStagedSize();
         inputText.focus();
       });
     }
@@ -3126,7 +3246,8 @@
       const hint = document.getElementById('pin-copy-hint');
       if (hint) {
         hint.textContent = 'Copied!';
-        setTimeout(() => { hint.textContent = 'Tap to copy'; }, 1400);
+        clearTimeout(btnCopyPin._hintTimer);
+        btnCopyPin._hintTimer = setTimeout(() => { hint.textContent = 'Tap to copy'; }, 1400);
       }
     };
 
@@ -4163,8 +4284,20 @@
       iconSvg = TOAST_ICONS.check;
     }
 
+    // Deduplicate identical active message and cap stack at 2 toasts
+    const existing = Array.from(container.querySelectorAll('.clean-toast'));
+    for (const el of existing) {
+      if (el.dataset.msg === cleanText) {
+        el.remove();
+      }
+    }
+    while (container.children.length >= 2) {
+      container.firstElementChild.remove();
+    }
+
     const toast = document.createElement('div');
     toast.className = 'clean-toast';
+    toast.dataset.msg = cleanText;
     toast.innerHTML = `<span class="toast-icon-wrap" style="display:inline-flex;align-items:center;flex-shrink:0;">${iconSvg}</span><span class="toast-text-wrap">${escapeHtml(cleanText)}</span>`;
 
     if (typeof onClick === 'function') {
@@ -4770,8 +4903,8 @@
         activeInspectorObjectUrl = URL.createObjectURL(blob);
         inspectorModalBody.innerHTML = `
           <div class="inspector-media-box">
-            <span style="display:inline-flex;align-items:center;margin-bottom:8px;">${renderFileSvg('audio', false, 48)}</span>
-            <span style="font-weight:600;color:#fff;">${escapeHtml(fileName)}</span>
+            <span class="inspector-audio-glyph">${renderFileSvg('audio', false, 48)}</span>
+            <span class="inspector-audio-title">${escapeHtml(fileName)}</span>
             <audio controls autoplay class="inspector-audio-player" src="${activeInspectorObjectUrl}"></audio>
           </div>
         `;
@@ -4800,10 +4933,10 @@
 
     } catch (err) {
       inspectorModalBody.innerHTML = `
-        <div style="padding:32px;text-align:center;color:#f87171;">
-          <span style="display:inline-flex;align-items:center;margin-bottom:8px;"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
+        <div class="inspector-error-box">
+          <span class="inspector-error-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
           <strong>Failed to load preview</strong>
-          <p style="font-size:0.82rem;color:#94a3b8;margin-top:4px;">${escapeHtml(err.message || 'File could not be inspected')}</p>
+          <p class="inspector-error-msg">${escapeHtml(err.message || 'File could not be inspected')}</p>
         </div>
       `;
     }
@@ -5044,12 +5177,6 @@
       btnNativeCheck.addEventListener('click', () => btnCheckUpdate.click());
     }
 
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && infoModal && infoModal.classList.contains('show')) {
-        closeInfoModal();
-      }
-    });
-
     if (tabInfoAbout && tabInfoChangelog) {
       tabInfoAbout.addEventListener('click', () => switchInfoTab('about'));
       tabInfoChangelog.addEventListener('click', () => switchInfoTab('changelog'));
@@ -5071,17 +5198,17 @@
     }
 
     function switchInfoTab(tabName) {
-      if (tabName === 'about') {
-        if (tabInfoAbout) tabInfoAbout.classList.add('active');
-        if (tabInfoChangelog) tabInfoChangelog.classList.remove('active');
-        if (infoTabAbout) infoTabAbout.classList.add('active');
-        if (infoTabChangelog) infoTabChangelog.classList.remove('active');
-      } else {
-        if (tabInfoAbout) tabInfoAbout.classList.remove('active');
-        if (tabInfoChangelog) tabInfoChangelog.classList.add('active');
-        if (infoTabAbout) infoTabAbout.classList.remove('active');
-        if (infoTabChangelog) infoTabChangelog.classList.add('active');
+      const isAbout = tabName === 'about';
+      if (tabInfoAbout) {
+        tabInfoAbout.classList.toggle('active', isAbout);
+        tabInfoAbout.setAttribute('aria-selected', isAbout ? 'true' : 'false');
       }
+      if (tabInfoChangelog) {
+        tabInfoChangelog.classList.toggle('active', !isAbout);
+        tabInfoChangelog.setAttribute('aria-selected', !isAbout ? 'true' : 'false');
+      }
+      if (infoTabAbout) infoTabAbout.classList.toggle('active', isAbout);
+      if (infoTabChangelog) infoTabChangelog.classList.toggle('active', !isAbout);
     }
 
     function renderChangelogTimeline() {
@@ -5188,83 +5315,6 @@
         showToast('Press back again to exit');
         triggerHaptic('warning');
       }
-    }
-
-    function closeTopmostModal() {
-      // 0. Header Popovers (Tools Menu / Desktop QR Popover)
-      if (closeHeaderPopovers()) return true;
-
-      // 0.5. Confirm Dialog
-      const confirmModal = document.getElementById('confirm-modal');
-      if (confirmModal && confirmModal.classList.contains('show')) {
-        resolveConfirmDialog(false);
-        return true;
-      }
-
-      // 1. Inspector Lightbox Modal
-      const inspectorModal = document.getElementById('inspector-modal');
-      if (inspectorModal && (inspectorModal.classList.contains('show') || inspectorModal.classList.contains('active'))) {
-        closeFileInspector();
-        return true;
-      }
-
-      // 2. Audio Recorder Modal
-      const audioModal = document.getElementById('audio-recorder-modal');
-      if (audioModal && (audioModal.classList.contains('show') || audioModal.classList.contains('active'))) {
-        closeAudioRecorder();
-        return true;
-      }
-
-      // 3. QR Scanner Viewfinder
-      const qrModal = document.getElementById('qr-scanner-modal');
-      if (qrModal && (qrModal.classList.contains('show') || qrModal.classList.contains('active'))) {
-        closeQrScanner();
-        return true;
-      }
-
-      // 4. Camera Viewfinder
-      const cameraModal = document.getElementById('camera-modal');
-      if (cameraModal && (cameraModal.classList.contains('show') || cameraModal.classList.contains('active'))) {
-        closeCamera();
-        return true;
-      }
-
-      // 5. Developer API Modal
-      const apiModalEl = document.getElementById('api-modal');
-      if (apiModalEl && (apiModalEl.classList.contains('show') || apiModalEl.classList.contains('active'))) {
-        apiModalEl.classList.remove('active', 'show');
-        apiModalEl.setAttribute('aria-hidden', 'true');
-        return true;
-      }
-
-      // 6. Info / About / Changelog Modal
-      const infoModal = document.getElementById('info-modal');
-      if (infoModal && (infoModal.classList.contains('show') || infoModal.classList.contains('active'))) {
-        infoModal.classList.remove('show', 'active');
-        infoModal.setAttribute('aria-hidden', 'true');
-        return true;
-      }
-
-      // 7. Vault History Modal
-      const historyModal = document.getElementById('history-modal');
-      if (historyModal && (historyModal.classList.contains('show') || historyModal.classList.contains('active'))) {
-        closeVaultHistory();
-        return true;
-      }
-
-      // 8. In-App Update Modal
-      const updateModal = document.getElementById('update-modal');
-      if (updateModal && (updateModal.classList.contains('show') || updateModal.classList.contains('active'))) {
-        if (updateModal.dataset.downloading === '1') {
-          showToast('Update download in progress...');
-          return true;
-        }
-        updateModal.classList.remove('show', 'active');
-        updateModal.setAttribute('aria-hidden', 'true');
-        return true;
-      }
-
-      return false;
     }
   }
 
@@ -5457,7 +5507,13 @@
         if (pin && pin.length === 4) {
           e.preventDefault();
           switchTab('receive');
-          pin.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
+          pin.split('').forEach((c, i) => {
+            if (pinCells[i]) {
+              pinCells[i].value = c;
+              pinCells[i].classList.toggle('filled', Boolean(c));
+            }
+          });
+          if (pinClipboardHelper) pinClipboardHelper.classList.add('hidden');
           fetchDropByPin(pin);
         }
       }

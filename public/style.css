@@ -2986,10 +2986,49 @@ header, nav, footer, button, .tab-control, .options-bar {
 
 .inspector-media-box {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  gap: 12px;
+  padding: 28px 24px;
   flex: 1;
+  text-align: center;
+}
+
+.inspector-audio-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inspector-audio-title {
+  font-weight: 600;
+  color: var(--text-strong);
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.inspector-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 36px 24px;
+  text-align: center;
+  color: var(--danger);
+}
+
+.inspector-error-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 4px;
+  color: var(--danger);
+}
+
+.inspector-error-msg {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
 }
 
 .inspector-video-player {
@@ -3442,6 +3481,39 @@ header, nav, footer, button, .tab-control, .options-bar {
 /* --------------------------------------------------------------------------
    MOBILE RESPONSIVENESS
    -------------------------------------------------------------------------- */
+@media (max-width: 640px) {
+  .tab-btn,
+  .upload-action-btn,
+  .share-actions-row button,
+  .confirm-actions button,
+  .update-actions-stack button {
+    min-height: 44px;
+  }
+
+  .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .btn-apk-header,
+  .btn-vault-toggle {
+    min-height: 40px;
+  }
+
+  .btn-modal-close {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .btn-advanced-toggle {
+    min-height: 36px;
+  }
+
+  .clean-select {
+    min-height: 38px;
+  }
+}
+
 @media (max-width: 440px) {
   .app-shell {
     padding-left: max(12px, var(--sal));
@@ -3450,7 +3522,7 @@ header, nav, footer, button, .tab-control, .options-bar {
 
   .app-card { padding: 16px; }
   .vault-btn-label { display: none; }
-  .btn-vault-toggle { padding: 0 10px; }
+  .btn-vault-toggle { padding: 0 10px; min-width: 40px; }
   .btn-apk-header { padding: 0 10px; }
   .pin-box { width: 54px; height: 62px; font-size: 1.5rem; }
   .composer-hint { font-size: 0.7rem; }
@@ -3459,7 +3531,7 @@ header, nav, footer, button, .tab-control, .options-bar {
 
 @media (max-width: 360px) {
   .btn-apk-text { display: none; }
-  .btn-apk-header { width: 34px; padding: 0; justify-content: center; }
+  .btn-apk-header { width: 40px; padding: 0; justify-content: center; }
   .pin-box { width: 48px; height: 56px; }
   .options-bar { flex-wrap: wrap; gap: 8px 14px; }
 }
