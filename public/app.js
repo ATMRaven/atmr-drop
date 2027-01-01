@@ -880,27 +880,9 @@
     if (ctrl) ctrl.setAttribute('data-active-tab', activeTab === 'receive' ? 'receive' : 'send');
   }
 
-  // --- LIQUID WATER-DROP CHOREOGRAPHY ENGINE ---
+  // --- GRAVITY-TRUE LIQUID WATER-DROP CHOREOGRAPHY ENGINE ---
   const LiquidDropStage = (() => {
     let timers = [];
-    const DROPLET_SVG = (gradId = 'dropGrad') => `
-      <svg viewBox="0 0 64 80" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <defs>
-          <linearGradient id="${gradId}" x1="18" y1="10" x2="48" y2="74" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#60A5FA"/>
-            <stop offset="48%" stop-color="#0066EE"/>
-            <stop offset="100%" stop-color="#0044A8"/>
-          </linearGradient>
-          <linearGradient id="${gradId}_rim" x1="32" y1="4" x2="32" y2="76" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
-            <stop offset="100%" stop-color="#93C5FD" stop-opacity="0.18"/>
-          </linearGradient>
-        </defs>
-        <path d="M32 4C32 4 8 31.8 8 50.2C8 64.45 18.75 75.5 32 75.5C45.25 75.5 56 64.45 56 50.2C56 31.8 32 4 32 4Z" fill="url(#${gradId})" stroke="url(#${gradId}_rim)" stroke-width="1.5"/>
-        <path d="M20.5 47.5C20.5 38.2 25.4 29.8 29.4 24.4" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-opacity="0.76"/>
-        <circle cx="20.2" cy="54.2" r="2.2" fill="#FFFFFF" fill-opacity="0.58"/>
-        <path d="M24 65.5C27.2 68.4 31.5 69.6 35.8 69.2" stroke="#93C5FD" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.55"/>
-      </svg>`;
 
     function isReducedMotion() {
       try {
@@ -938,13 +920,29 @@
       if (card) {
         const r = card.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 220) };
+          return { x: r.left + r.width / 2, y: r.top + Math.min(r.height * 0.48, 220) };
         }
       }
       return { x: window.innerWidth / 2, y: window.innerHeight * 0.45 };
     }
 
-    function spawnRipples(x, y, count = 2, baseSize = 78, scale = 3.1) {
+    function extractWordTokens(rawText) {
+      const cleaned = (rawText || '').trim();
+      if (!cleaned) return [];
+      const parts = cleaned.split(/\s+/).filter(Boolean);
+      if (parts.length === 1 && /^https?:\/\//i.test(parts[0])) {
+        try {
+          const u = new URL(parts[0]);
+          const segs = [u.hostname.replace(/^www\./, '')];
+          const pathSegs = u.pathname.split('/').filter(Boolean).slice(0, 2);
+          pathSegs.forEach(s => segs.push('/' + (s.length > 14 ? s.slice(0, 13) + '…' : s)));
+          return segs.slice(0, 3);
+        } catch (_) {}
+      }
+      return parts.slice(0, 7).map(w => (w.length > 16 ? w.slice(0, 15) + '…' : w));
+    }
+
+    function spawnRipples(x, y, count = 2, baseSize = 82, scale = 3.1) {
       const stage = getStage();
       if (!stage) return;
       for (let i = 0; i < count; i++) {
@@ -953,11 +951,11 @@
         rip.style.setProperty('--rip-x', `${x}px`);
         rip.style.setProperty('--rip-y', `${y}px`);
         rip.style.setProperty('--rip-size', `${baseSize}px`);
-        rip.style.setProperty('--rip-scale', String(scale - i * 0.4));
-        rip.style.setProperty('--rip-delay', `${i * 95}ms`);
-        rip.style.setProperty('--rip-dur', `${560 + i * 90}ms`);
+        rip.style.setProperty('--rip-scale', String(scale - i * 0.42));
+        rip.style.setProperty('--rip-delay', `${i * 90}ms`);
+        rip.style.setProperty('--rip-dur', `${540 + i * 90}ms`);
         stage.appendChild(rip);
-        trackTimer(() => rip.remove(), 760 + i * 90);
+        trackTimer(() => rip.remove(), 740 + i * 90);
       }
     }
 
@@ -965,10 +963,10 @@
       const stage = getStage();
       if (!stage) return;
       for (let i = 0; i < count; i++) {
-        const angle = (Math.PI * 2 * i) / count + ((i % 2 === 0 ? 1 : -1) * 0.18);
+        const angle = (Math.PI * 2 * i) / count + ((i % 2 === 0 ? 1 : -1) * 0.16);
         const dist = spread * (0.72 + ((i * 37) % 100) / 190);
         const bx = Math.cos(angle) * dist;
-        const by = Math.sin(angle) * dist * 0.88;
+        const by = Math.sin(angle) * dist * 0.84;
         const size = 6 + ((i * 5) % 6);
         const bead = document.createElement('div');
         bead.className = 'liquid-bead';
@@ -978,19 +976,22 @@
         bead.style.setProperty('--bx', `${bx.toFixed(1)}px`);
         bead.style.setProperty('--by', `${by.toFixed(1)}px`);
         bead.style.setProperty('--bead-delay', `${(i % 3) * 18}ms`);
-        bead.style.setProperty('--bead-dur', `${360 + (i % 4) * 38}ms`);
+        bead.style.setProperty('--bead-dur', `${380 + (i % 4) * 36}ms`);
         stage.appendChild(bead);
-        trackTimer(() => bead.remove(), 580);
+        trackTimer(() => bead.remove(), 600);
       }
     }
 
-    function createDropletEl(x, y, size = 84, gradId = 'dropGradMain') {
+    function createDropletEl(x, y, size = 94) {
       const el = document.createElement('div');
       el.className = 'liquid-droplet';
       el.style.setProperty('--drop-x', `${x}px`);
       el.style.setProperty('--drop-y', `${y}px`);
       el.style.setProperty('--drop-size', `${size}px`);
-      el.innerHTML = DROPLET_SVG(gradId);
+      el.innerHTML =
+        '<div class="water-wake"></div>' +
+        '<div class="water-neck"></div>' +
+        '<div class="water-orb-body"></div>';
       return el;
     }
 
@@ -1008,12 +1009,12 @@
       drop.className = 'boot-droplet-wrap';
       drop.style.setProperty('--drop-x', `${x}px`);
       drop.style.setProperty('--drop-y', `${y}px`);
-      drop.innerHTML = DROPLET_SVG('dropGradBoot');
+      drop.innerHTML = '<div class="water-orb-body"></div>';
       stage.appendChild(drop);
 
       trackTimer(() => {
         spawnRipples(x, y, 2, 34, 3.0);
-        spawnSplashBeads(x, y, 5, 34);
+        spawnSplashBeads(x, y, 4, 32);
       }, 340);
 
       trackTimer(() => {
@@ -1025,6 +1026,7 @@
       if (isReducedMotion()) {
         return {
           waitReady: Promise.resolve(),
+          dropDownAndClear: () => Promise.resolve(),
           launchAndClear: () => Promise.resolve(),
           abort: () => {}
         };
@@ -1035,6 +1037,7 @@
       if (!stage || !card) {
         return {
           waitReady: Promise.resolve(),
+          dropDownAndClear: () => Promise.resolve(),
           launchAndClear: () => Promise.resolve(),
           abort: () => {}
         };
@@ -1043,60 +1046,85 @@
       const center = getCardCenter();
       card.classList.add('liquid-absorbing');
 
-      const droplet = createDropletEl(center.x, center.y, 88, 'dropGradSend');
+      const droplet = createDropletEl(center.x, center.y, 92);
       droplet.classList.add('forming');
+      droplet.style.setProperty('--drop-prev-swell', '1');
       droplet.style.setProperty('--drop-swell', '1');
       stage.appendChild(droplet);
 
       let tokenIdx = 0;
       let swell = 1.0;
 
-      // Capture text note pill token if user typed text
-      if (text) {
+      // Swallow individual real words from the composer so the user sees them lift & swirl into the orb
+      const words = extractWordTokens(text);
+      if (words.length > 0) {
         const composer = document.querySelector('.composer-box');
         if (composer) {
           const r = composer.getBoundingClientRect();
-          const startX = r.left + r.width * 0.5;
-          const startY = r.top + Math.min(r.height * 0.42, 48);
-          const tok = document.createElement('div');
-          tok.className = 'liquid-token is-text';
-          const w = Math.min(180, Math.max(96, r.width * 0.46));
-          tok.style.left = `${startX - w / 2}px`;
-          tok.style.top = `${startY - 18}px`;
-          tok.style.width = `${w}px`;
-          tok.style.height = '34px';
-          tok.style.setProperty('--dx', `${(center.x - startX).toFixed(1)}px`);
-          tok.style.setProperty('--dy', `${(center.y - startY).toFixed(1)}px`);
-          tok.style.setProperty('--rot', `${tokenIdx % 2 === 0 ? -12 : 12}deg`);
-          tok.style.setProperty('--tok-delay', `${tokenIdx * 45}ms`);
-          tok.style.setProperty('--tok-dur', '500ms');
-          const snippet = text.replace(/\s+/g, ' ').slice(0, 26);
-          tok.innerHTML = `<span class="liquid-token-label">${escapeHtml(snippet)}${text.length > 26 ? '…' : ''}</span>`;
-          stage.appendChild(tok);
-          tokenIdx++;
+          const usableW = Math.max(160, r.width - 36);
+          const cols = Math.min(4, Math.max(2, words.length));
+          words.forEach((word, wi) => {
+            const row = Math.floor(wi / cols);
+            const col = wi % cols;
+            const rowCount = row === Math.floor((words.length - 1) / cols)
+              ? ((words.length - 1) % cols) + 1
+              : cols;
+            const startX = r.left + 18 + (usableW * (col + 0.5)) / rowCount;
+            const startY = r.top + 28 + row * 34;
+            const dx = center.x - startX;
+            const dy = center.y - startY;
+            // Subtle curved lateral swirl into the meniscus
+            const swirlSign = (wi % 2 === 0 ? -1 : 1);
+            const arcX = (dx * 0.28 + swirlSign * 26).toFixed(1);
+            const arcY = (dy * 0.22 - 14).toFixed(1);
+
+            const tok = document.createElement('div');
+            tok.className = 'liquid-token is-word';
+            tok.style.left = `${startX}px`;
+            tok.style.top = `${startY}px`;
+            tok.style.marginLeft = '-38px';
+            tok.style.marginTop = '-14px';
+            tok.style.minWidth = '54px';
+            tok.style.maxWidth = '126px';
+            tok.style.setProperty('--dx', `${dx.toFixed(1)}px`);
+            tok.style.setProperty('--dy', `${dy.toFixed(1)}px`);
+            tok.style.setProperty('--arc-x', `${arcX}px`);
+            tok.style.setProperty('--arc-y', `${arcY}px`);
+            tok.style.setProperty('--rot', `${swirlSign * (8 + (wi * 5) % 12)}deg`);
+            tok.style.setProperty('--tok-delay', `${tokenIdx * 42}ms`);
+            tok.style.setProperty('--tok-dur', '490ms');
+            tok.innerHTML = `<span class="liquid-token-label">${escapeHtml(word)}</span>`;
+            stage.appendChild(tok);
+            tokenIdx++;
+          });
         }
       }
 
-      // Capture up to 6 real staged file preview cards
+      // Swallow up to 6 real staged file preview cards from their exact positions
       const stagedEls = Array.from(document.querySelectorAll('#staged-files-list .staged-preview-card')).slice(0, 6);
       stagedEls.forEach((el, i) => {
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) return;
         const startX = r.left + r.width / 2;
         const startY = r.top + r.height / 2;
+        const dx = center.x - startX;
+        const dy = center.y - startY;
+        const swirlSign = (tokenIdx % 2 === 0 ? 1 : -1);
         const img = el.querySelector('img');
         const tok = document.createElement('div');
-        const w = Math.min(72, Math.max(46, r.width * 0.72));
+        const w = Math.min(72, Math.max(48, r.width * 0.74));
         const h = img ? w : 34;
-        tok.className = img ? 'liquid-token is-media' : 'liquid-token';
+        tok.className = img ? 'liquid-token is-media' : 'liquid-token is-file';
         tok.style.left = `${startX - w / 2}px`;
         tok.style.top = `${startY - h / 2}px`;
         tok.style.width = `${w}px`;
         tok.style.height = `${h}px`;
-        tok.style.setProperty('--dx', `${(center.x - startX).toFixed(1)}px`);
-        tok.style.setProperty('--dy', `${(center.y - startY).toFixed(1)}px`);
-        tok.style.setProperty('--rot', `${(tokenIdx % 2 === 0 ? 1 : -1) * (10 + (tokenIdx * 5) % 14)}deg`);
-        tok.style.setProperty('--tok-delay', `${Math.min(tokenIdx, 5) * 48}ms`);
+        tok.style.setProperty('--dx', `${dx.toFixed(1)}px`);
+        tok.style.setProperty('--dy', `${dy.toFixed(1)}px`);
+        tok.style.setProperty('--arc-x', `${(dx * 0.3 + swirlSign * 22).toFixed(1)}px`);
+        tok.style.setProperty('--arc-y', `${(dy * 0.24 - 16).toFixed(1)}px`);
+        tok.style.setProperty('--rot', `${swirlSign * (10 + (tokenIdx * 5) % 14)}deg`);
+        tok.style.setProperty('--tok-delay', `${Math.min(tokenIdx, 8) * 42}ms`);
         tok.style.setProperty('--tok-dur', '490ms');
 
         if (img && img.src) {
@@ -1109,40 +1137,46 @@
         tokenIdx++;
       });
 
-      // Wobble & swell the droplet slightly as tokens merge into it
-      const wobbleCount = Math.min(tokenIdx, 4);
+      // Swell and slosh the orb progressively as words & files enter the meniscus
+      const wobbleCount = Math.min(Math.max(1, tokenIdx), 5);
       for (let k = 0; k < wobbleCount; k++) {
         trackTimer(() => {
-          swell = Math.min(1.18, swell + 0.045);
+          const prevSwell = swell;
+          swell = Math.min(1.24, swell + 0.048);
+          droplet.style.setProperty('--drop-prev-swell', prevSwell.toFixed(3));
           droplet.style.setProperty('--drop-swell', swell.toFixed(3));
-          droplet.classList.remove('forming', 'absorbing');
+          droplet.classList.remove('forming', 'swallowing');
           void droplet.offsetWidth;
-          droplet.classList.add('absorbing');
-          spawnRipples(center.x, center.y, 1, 74, 1.9);
-        }, 280 + k * 70);
+          droplet.classList.add('swallowing');
+          spawnRipples(center.x, center.y, 1, 84, 1.85);
+        }, 280 + k * 66);
       }
 
       let aborted = false;
-      const readyMs = Math.max(560, 400 + Math.min(tokenIdx, 5) * 48);
+      const readyMs = Math.max(620, 420 + Math.min(tokenIdx, 8) * 44);
       const waitReady = new Promise((resolve) => trackTimer(resolve, readyMs));
+
+      const dropDownAndClear = () => {
+        if (aborted) return Promise.resolve();
+        return new Promise((resolve) => {
+          droplet.classList.remove('forming', 'swallowing');
+          void droplet.offsetWidth;
+          droplet.classList.add('falling-send');
+          // Emit detach ripple & micro beads as the heavy drop pulls free downward
+          spawnRipples(center.x, center.y + 8, 2, 86, 2.85);
+          spawnSplashBeads(center.x, center.y + 12, 6, 64);
+          card.classList.remove('liquid-absorbing');
+          trackTimer(() => {
+            resolve();
+            clear();
+          }, 520);
+        });
+      };
 
       return {
         waitReady,
-        launchAndClear: () => {
-          if (aborted) return Promise.resolve();
-          return new Promise((resolve) => {
-            droplet.classList.remove('forming', 'absorbing');
-            void droplet.offsetWidth;
-            droplet.classList.add('launching');
-            spawnRipples(center.x, center.y, 2, 82, 3.0);
-            spawnSplashBeads(center.x, center.y, 7, 74);
-            card.classList.remove('liquid-absorbing');
-            trackTimer(() => {
-              resolve();
-              clear();
-            }, 410);
-          });
-        },
+        dropDownAndClear,
+        launchAndClear: dropDownAndClear,
         abort: () => {
           aborted = true;
           clear();
@@ -1150,22 +1184,28 @@
       };
     }
 
-    function playQuickLaunch() {
+    function playQuickFall() {
       if (isReducedMotion()) return Promise.resolve();
       clear();
       const stage = getStage();
       if (!stage) return Promise.resolve();
       const center = getCardCenter();
-      const droplet = createDropletEl(center.x, center.y, 82, 'dropGradQuick');
-      droplet.classList.add('launching');
+      const droplet = createDropletEl(center.x, center.y, 88);
+      droplet.style.setProperty('--drop-swell', '1.12');
+      droplet.classList.add('forming');
       stage.appendChild(droplet);
-      spawnRipples(center.x, center.y, 2, 76, 2.8);
-      spawnSplashBeads(center.x, center.y, 6, 68);
       return new Promise((resolve) => {
+        trackTimer(() => {
+          droplet.classList.remove('forming');
+          void droplet.offsetWidth;
+          droplet.classList.add('falling-send');
+          spawnRipples(center.x, center.y + 8, 2, 80, 2.75);
+          spawnSplashBeads(center.x, center.y + 12, 5, 60);
+        }, 120);
         trackTimer(() => {
           resolve();
           clear();
-        }, 400);
+        }, 640);
       });
     }
 
@@ -1177,7 +1217,7 @@
 
       const center = getCardCenter();
 
-      // Collect visible Vault elements to physically burst out of the droplet splash
+      // Collect visible Vault elements to burst outward from the water drop impact
       const candidates = [
         vaultEl.querySelector('#received-link-hero:not(.hidden)'),
         vaultEl.querySelector('#received-text-container:not(.hidden)'),
@@ -1202,23 +1242,23 @@
         inverted.push(el);
       });
 
-      // Step B: Spawn glossy incoming droplet streaking down from above
-      const droplet = createDropletEl(center.x, center.y, 88, 'dropGradRecv');
+      // Step B: Refractive water drop plunging DOWN from above
+      const droplet = createDropletEl(center.x, center.y, 92);
       droplet.classList.add('descending');
       stage.appendChild(droplet);
 
-      // Step C: Impact splash + burst-release all real Vault items into their exact slots
+      // Step C: Impact flatten, ripples, gravity-arcing splash beads, FLIP unfurl
       trackTimer(() => {
         droplet.classList.remove('descending');
         void droplet.offsetWidth;
         droplet.classList.add('bursting');
-        spawnRipples(center.x, center.y, 2, 84, 3.2);
+        spawnRipples(center.x, center.y, 2, 86, 3.2);
         spawnSplashBeads(center.x, center.y, 10, 104);
 
         inverted.forEach((el, idx) => {
           el.classList.add('liquid-release-item');
           el.style.transition = '';
-          el.style.transitionDelay = `${Math.min(idx * 26, 150)}ms`;
+          el.style.transitionDelay = `${Math.min(idx * 24, 140)}ms`;
         });
 
         requestAnimationFrame(() => {
@@ -1229,7 +1269,7 @@
             });
           });
         });
-      }, 340);
+      }, 330);
 
       // Step D: Full cleanup so zero inline styles or overlay nodes linger
       trackTimer(() => {
@@ -1240,13 +1280,14 @@
           el.style.opacity = '';
         });
         clear();
-      }, 880);
+      }, 860);
     }
 
     return {
       playBootSplash,
       beginSendCoalesce,
-      playQuickLaunch,
+      playQuickFall,
+      playQuickLaunch: playQuickFall,
       playReceiveSplashAndRelease,
       clear
     };
@@ -2947,10 +2988,10 @@
             coalesceAnim = null;
           }
           await uploadFileChunksWithProgress(data.code, filesToChunk, e2eeKey, data.uploadToken, data.directUpload);
-          await LiquidDropStage.playQuickLaunch();
+          await LiquidDropStage.playQuickFall();
         } else if (coalesceAnim) {
           await coalesceAnim.waitReady;
-          await coalesceAnim.launchAndClear();
+          await coalesceAnim.dropDownAndClear();
           coalesceAnim = null;
         }
 

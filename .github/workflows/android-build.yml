@@ -155,7 +155,7 @@ jobs:
             "sizeBytes": ${APK_SIZE},
             "minSupportedVersionCode": 10000,
             "mandatory": false,
-            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Direct Link QR mode — when sending only a single URL with no files or extra text, scanning the QR opens that link directly instead of the Drop UI.",
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Direct Backblaze B2 presigned uploads (5x faster, 4x concurrent) + gravity-true liquid water-drop animations that swallow your words and files and fall downward.",
             "publishedAt": "${PUB_AT}"
           }
           EOF
@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Direct Link QR Mode: When sending only a single URL (no files or extra text), scanning the QR code opens that link directly instead of the Drop UI\n• Live Share Switcher & Scanner Support: Toggle between Direct QR and Drop QR live on the Share screen, and open external QR links directly from the in-app scanner"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Gravity-True Liquid Drop Animation: A refractive water orb swallows your words and attached files, swells with surface tension, and falls naturally downward under gravity\n• 5x Faster Direct Backblaze B2 Uploads: 4x concurrent presigned S3 uploads directly from device to EU-Central object storage with automatic proxy fallback\n• Instant Upload Start: Eliminates blocking pre-upload gzip compression on PDFs, Office docs, binaries, and files >2 MB"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,9 +198,10 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • **Direct Link QR Mode:** When sending only a single valid `http(s)` URL (no files and no extra text), enable **Direct Link QR** (appears contextually in Send and persistently in Advanced Options) so scanning the QR opens that link directly instead of the Drop UI.
-            • **Live Share Screen Switcher:** Flip between **Direct QR: On** and **Direct QR: Off** directly on the Share screen without re-creating the drop.
-            • **In-App Scanner Support:** Scanning an external link QR now opens it straight in the browser instead of failing PIN lookup.
+            • **Gravity-True Liquid Water-Drop Animations:** Creating a drop forms a refractive CSS water orb that swallows your individual words and staged files, swells heavier with surface-tension sloshing, stretches a pendant neck, and plunges naturally **downward** under gravity.
+            • **Direct Backblaze B2 Presigned Uploads (5× Faster):** Uploads now stream directly from the device to EU-Central B2 object storage across 4 parallel streams (no Worker proxy bottleneck), with seamless proxy fallback.
+            • **Instant Upload Start:** Skips wasteful client-side whole-file gzip compression on PDFs, Office docs, binaries, and files > 2 MB.
+            • **Direct Link QR Mode (included):** Sending only a single URL lets QR scanners jump straight to that link.
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

@@ -4234,7 +4234,8 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
 }
 
 /* ==========================================================================
-   LIQUID WATER-DROP CHOREOGRAPHY (Coalesce -> Send & Drop-In -> Splash Release)
+   GRAVITY-TRUE LIQUID WATER-DROP CHOREOGRAPHY
+   (Condense -> Swallow Words & Files -> Pendant Stretch -> Fall Downward)
    ========================================================================== */
 .drop-stage-overlay {
   position: fixed;
@@ -4245,150 +4246,298 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
 }
 
 .app-card.liquid-absorbing > :not(.card-loading-bar) {
-  transition: opacity 240ms ease, transform 280ms cubic-bezier(0.4, 0, 0.2, 1), filter 240ms ease;
-  opacity: 0.42;
-  transform: scale(0.978);
-  filter: blur(1.5px);
+  transition: opacity 280ms ease, transform 320ms cubic-bezier(0.4, 0, 0.2, 1), filter 280ms ease;
+  opacity: 0.34;
+  transform: scale(0.976);
+  filter: blur(1.8px);
 }
 
-/* Central & Flying Glossy Water Droplet */
+/* Refractive Living Water Orb / Teardrop */
 .liquid-droplet {
   position: fixed;
   left: var(--drop-x, 50vw);
   top: var(--drop-y, 50vh);
-  width: var(--drop-size, 82px);
-  height: var(--drop-size, 82px);
-  margin-left: calc(var(--drop-size, 82px) * -0.5);
-  margin-top: calc(var(--drop-size, 82px) * -0.5);
-  transform-origin: center 62%;
+  width: var(--drop-size, 94px);
+  height: var(--drop-size, 94px);
+  margin-left: calc(var(--drop-size, 94px) * -0.5);
+  margin-top: calc(var(--drop-size, 94px) * -0.5);
+  transform-origin: 50% 42%;
   will-change: transform, opacity;
-  filter: drop-shadow(0 12px 24px rgba(0, 102, 238, 0.28));
-}
-
-.liquid-droplet svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.liquid-droplet.forming {
-  animation: dropletForm 320ms cubic-bezier(0.22, 1.32, 0.36, 1) forwards;
-}
-
-.liquid-droplet.absorbing {
-  animation: dropletWobble 260ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
-}
-
-.liquid-droplet.launching {
-  animation: dropletLaunch 460ms cubic-bezier(0.55, 0.04, 0.72, 0.25) forwards;
-}
-
-.liquid-droplet.descending {
-  animation: dropletDescend 360ms cubic-bezier(0.38, 0, 0.82, 0.56) forwards;
-}
-
-.liquid-droplet.descending::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 72%;
-  width: 6px;
-  height: 46px;
-  margin-left: -3px;
-  border-radius: 999px;
-  background: linear-gradient(to top, rgba(0, 102, 238, 0.42), rgba(96, 165, 250, 0));
   pointer-events: none;
 }
 
+.water-orb-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(
+    118% 112% at 33% 26%,
+    rgba(214, 238, 255, 0.96) 0%,
+    rgba(96, 168, 255, 0.9) 34%,
+    rgba(0, 102, 238, 0.94) 68%,
+    rgba(0, 52, 148, 0.98) 100%
+  );
+  box-shadow:
+    inset 0 -12px 20px rgba(147, 197, 253, 0.56),
+    inset 0 7px 14px rgba(255, 255, 255, 0.62),
+    inset -8px -4px 16px rgba(0, 38, 118, 0.35),
+    0 20px 38px -10px rgba(0, 102, 238, 0.38),
+    0 6px 14px -4px rgba(0, 56, 158, 0.24);
+  transition: border-radius 240ms cubic-bezier(0.22, 1.24, 0.36, 1);
+  will-change: transform, border-radius;
+}
+
+[data-theme="dark"] .water-orb-body {
+  background: radial-gradient(
+    118% 112% at 33% 26%,
+    rgba(219, 240, 255, 0.95) 0%,
+    rgba(72, 152, 255, 0.92) 36%,
+    rgba(10, 112, 245, 0.95) 70%,
+    rgba(0, 48, 136, 0.98) 100%
+  );
+  box-shadow:
+    inset 0 -12px 22px rgba(165, 212, 255, 0.52),
+    inset 0 7px 14px rgba(255, 255, 255, 0.58),
+    0 22px 44px -10px rgba(0, 102, 238, 0.48);
+}
+
+/* Specular crescent reflection (top-left) */
+.water-orb-body::before {
+  content: '';
+  position: absolute;
+  left: 17%;
+  top: 14%;
+  width: 34%;
+  height: 24%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.28) 58%, rgba(255, 255, 255, 0) 100%);
+  transform: rotate(-32deg);
+  pointer-events: none;
+}
+
+/* Caustic internal glint (lower-right belly) */
+.water-orb-body::after {
+  content: '';
+  position: absolute;
+  right: 18%;
+  bottom: 13%;
+  width: 42%;
+  height: 18%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(191, 228, 255, 0.72) 0%, rgba(147, 197, 253, 0.18) 60%, rgba(147, 197, 253, 0) 100%);
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
+
+/* Pendant neck filament stretching upward as gravity pulls the drop downward */
+.water-neck {
+  position: absolute;
+  left: 50%;
+  top: -12px;
+  width: 18px;
+  height: 24px;
+  margin-left: -9px;
+  border-radius: 50% 50% 42% 42% / 20% 20% 80% 80%;
+  background: linear-gradient(to bottom, rgba(147, 197, 253, 0) 0%, rgba(56, 139, 253, 0.76) 55%, rgba(0, 102, 238, 0.92) 100%);
+  opacity: 0;
+  transform-origin: bottom center;
+  transform: scaleY(0.1);
+  pointer-events: none;
+}
+
+/* Trailing wake streak ABOVE a downward-falling drop */
+.water-wake {
+  position: absolute;
+  left: 50%;
+  bottom: 84%;
+  width: 7px;
+  height: 58px;
+  margin-left: -3.5px;
+  border-radius: 999px;
+  background: linear-gradient(to top, rgba(0, 102, 238, 0.44), rgba(96, 165, 250, 0.18) 55%, rgba(191, 228, 255, 0));
+  opacity: 0;
+  transform-origin: bottom center;
+  pointer-events: none;
+}
+
+/* State 1: Condense into existence */
+.liquid-droplet.forming {
+  animation: waterCondense 340ms cubic-bezier(0.22, 1.32, 0.36, 1) forwards;
+}
+
+.liquid-droplet.forming .water-orb-body {
+  animation: waterMeniscusBreathe 1.4s ease-in-out infinite;
+}
+
+/* State 2: Swallow words & files (organic surface-tension slosh + swell) */
+.liquid-droplet.swallowing {
+  animation: waterSwallowSlosh 320ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.liquid-droplet.swallowing .water-orb-body {
+  animation: waterSurfaceRipple 320ms cubic-bezier(0.22, 1.2, 0.36, 1) forwards;
+}
+
+/* State 3: Heavy pendant sag -> neck snap -> gravity-true FALL DOWNWARD */
+.liquid-droplet.falling-send {
+  animation: waterPlungeDown 560ms cubic-bezier(0.42, 0.02, 0.78, 0.36) forwards;
+}
+
+.liquid-droplet.falling-send .water-orb-body {
+  animation: waterTeardropMorph 560ms cubic-bezier(0.32, 0.05, 0.68, 0.95) forwards;
+}
+
+.liquid-droplet.falling-send .water-neck {
+  animation: waterNeckStretch 260ms ease-out forwards;
+}
+
+.liquid-droplet.falling-send .water-wake {
+  animation: waterWakeTrail 520ms ease-in forwards;
+}
+
+/* State 4: Receive drop plunging DOWN from above */
+.liquid-droplet.descending {
+  animation: waterFallIn 360ms cubic-bezier(0.38, 0, 0.82, 0.56) forwards;
+}
+
+.liquid-droplet.descending .water-orb-body {
+  border-radius: 50% 50% 48% 48% / 64% 64% 38% 38%;
+}
+
+.liquid-droplet.descending .water-wake {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+/* State 5: Impact pancake flatten & burst dissolve */
 .liquid-droplet.bursting {
-  animation: dropletBurst 230ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: waterImpactBurst 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-@keyframes dropletForm {
-  0% { opacity: 0; transform: scale(0.15) translateY(14px); }
-  62% { opacity: 1; transform: scale(1.08, 0.94) translateY(-2px); }
-  100% { opacity: 1; transform: scale(1, 1) translateY(0); }
+.liquid-droplet.bursting .water-orb-body {
+  border-radius: 52% 48% 50% 50% / 58% 58% 42% 42%;
 }
 
-@keyframes dropletWobble {
-  0% { transform: scale(var(--drop-swell, 1), var(--drop-swell, 1)); }
-  38% { transform: scale(calc(var(--drop-swell, 1) * 1.15), calc(var(--drop-swell, 1) * 0.87)); }
-  72% { transform: scale(calc(var(--drop-swell, 1) * 0.95), calc(var(--drop-swell, 1) * 1.07)); }
-  100% { transform: scale(var(--drop-swell, 1), var(--drop-swell, 1)); }
+@keyframes waterCondense {
+  0% { opacity: 0; transform: scale(0.16); }
+  58% { opacity: 1; transform: scale(1.08, 0.94); }
+  100% { opacity: 1; transform: scale(var(--drop-swell, 1), var(--drop-swell, 1)); }
 }
 
-@keyframes dropletLaunch {
-  0% { opacity: 1; transform: translateY(0) scale(var(--drop-swell, 1.08), var(--drop-swell, 1.08)); }
-  26% { opacity: 1; transform: translateY(12px) scale(1.26, 0.76); }
-  52% { opacity: 1; transform: translateY(-10vh) scale(0.76, 1.34); }
-  100% { opacity: 0; transform: translateY(-64vh) scale(0.62, 1.48); }
+@keyframes waterMeniscusBreathe {
+  0%, 100% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
+  33% { border-radius: 53% 47% 49% 51% / 48% 52% 48% 52%; }
+  66% { border-radius: 48% 52% 52% 48% / 52% 48% 52% 48%; }
 }
 
-@keyframes dropletDescend {
-  0% { opacity: 0.85; transform: translateY(-48vh) scale(0.74, 1.38); }
-  22% { opacity: 1; transform: translateY(-34vh) scale(0.78, 1.32); }
-  88% { opacity: 1; transform: translateY(-4px) scale(0.84, 1.24); }
-  100% { opacity: 1; transform: translateY(4px) scale(1.38, 0.64); }
+@keyframes waterSwallowSlosh {
+  0% { transform: scale(var(--drop-prev-swell, 1), var(--drop-prev-swell, 1)); }
+  34% { transform: scale(calc(var(--drop-swell, 1.1) * 1.12), calc(var(--drop-swell, 1.1) * 0.89)) translateY(2px); }
+  68% { transform: scale(calc(var(--drop-swell, 1.1) * 0.94), calc(var(--drop-swell, 1.1) * 1.07)) translateY(-1px); }
+  100% { transform: scale(var(--drop-swell, 1.1), var(--drop-swell, 1.1)) translateY(0); }
 }
 
-@keyframes dropletBurst {
-  0% { opacity: 1; transform: scale(1.32, 0.68); }
-  45% { opacity: 0.72; transform: scale(1.52, 1.12); }
-  100% { opacity: 0; transform: scale(1.88, 1.62); }
+@keyframes waterSurfaceRipple {
+  0% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
+  36% { border-radius: 56% 44% 46% 54% / 44% 56% 44% 56%; }
+  70% { border-radius: 46% 54% 53% 47% / 54% 46% 53% 47%; }
+  100% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
 }
 
-/* Boot Droplet Falling into Brand Mark */
+/* STRICTLY DOWNWARD GRAVITY FALL (translateY >= 0 at every keyframe) */
+@keyframes waterPlungeDown {
+  0% { opacity: 1; transform: translateY(0) scale(var(--drop-swell, 1.14), var(--drop-swell, 1.14)); }
+  24% { opacity: 1; transform: translateY(14px) scale(0.9, 1.18); }
+  40% { opacity: 1; transform: translateY(42px) scale(0.8, 1.32); }
+  100% { opacity: 0; transform: translateY(62vh) scale(0.68, 1.44); }
+}
+
+@keyframes waterTeardropMorph {
+  0% { border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%; }
+  24% { border-radius: 50% 50% 48% 48% / 64% 64% 38% 38%; }
+  42% { border-radius: 50% 50% 48% 48% / 74% 74% 32% 32%; }
+  100% { border-radius: 50% 50% 48% 48% / 72% 72% 34% 34%; }
+}
+
+@keyframes waterNeckStretch {
+  0% { opacity: 0; transform: scaleY(0.1) translateY(0); }
+  38% { opacity: 0.9; transform: scaleY(1.65) translateY(-10px); }
+  75% { opacity: 0.65; transform: scaleY(2.2) translateY(-16px); }
+  100% { opacity: 0; transform: scaleY(0.2) translateY(-2px); }
+}
+
+@keyframes waterWakeTrail {
+  0% { opacity: 0; transform: scaleY(0.1); }
+  28% { opacity: 0.45; transform: scaleY(0.7); }
+  65% { opacity: 0.95; transform: scaleY(1.35); }
+  100% { opacity: 0; transform: scaleY(1.6); }
+}
+
+@keyframes waterFallIn {
+  0% { opacity: 0.78; transform: translateY(-54vh) scale(0.72, 1.4); }
+  25% { opacity: 1; transform: translateY(-34vh) scale(0.76, 1.34); }
+  86% { opacity: 1; transform: translateY(-3px) scale(0.84, 1.24); }
+  100% { opacity: 1; transform: translateY(4px) scale(1.42, 0.58); }
+}
+
+@keyframes waterImpactBurst {
+  0% { opacity: 1; transform: scale(1.42, 0.58); }
+  48% { opacity: 0.68; transform: scale(1.66, 0.94); }
+  100% { opacity: 0; transform: scale(1.94, 1.36); }
+}
+
+/* Boot Droplet Falling DOWN into Brand Mark */
 .boot-droplet-wrap {
   position: fixed;
   left: var(--drop-x, 50vw);
   top: var(--drop-y, 20vh);
-  width: 30px;
-  height: 30px;
-  margin-left: -15px;
-  margin-top: -15px;
+  width: 28px;
+  height: 32px;
+  margin-left: -14px;
+  margin-top: -16px;
   will-change: transform, opacity;
   animation: bootDropFall 430ms cubic-bezier(0.36, 0, 0.66, 1) forwards;
 }
 
-.boot-droplet-wrap svg {
-  display: block;
-  width: 100%;
-  height: 100%;
+.boot-droplet-wrap .water-orb-body {
+  border-radius: 50% 50% 48% 48% / 64% 64% 38% 38%;
 }
 
 @keyframes bootDropFall {
-  0% { opacity: 0; transform: translateY(-56px) scale(0.72, 1.26); }
-  35% { opacity: 1; transform: translateY(-28px) scale(0.86, 1.16); }
-  80% { opacity: 1; transform: translateY(2px) scale(1.18, 0.82); }
-  100% { opacity: 0; transform: translateY(0) scale(0.92, 0.92); }
+  0% { opacity: 0; transform: translateY(-58px) scale(0.7, 1.28); }
+  34% { opacity: 1; transform: translateY(-30px) scale(0.84, 1.18); }
+  82% { opacity: 1; transform: translateY(2px) scale(1.2, 0.78); }
+  100% { opacity: 0; transform: translateY(0) scale(0.9, 0.9); }
 }
 
-/* Floating Payload Tokens Merging into Water Droplet */
+/* Floating Word & File Tokens Being Swallowed into the Water Drop */
 .liquid-token {
   position: fixed;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--accent-border);
-  box-shadow: 0 10px 24px -8px rgba(0, 102, 238, 0.28), 0 2px 6px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 24px -8px rgba(0, 102, 238, 0.24), 0 2px 6px rgba(15, 23, 42, 0.08);
   color: var(--text-strong);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   font-weight: 600;
   overflow: hidden;
   white-space: nowrap;
   transform-origin: center center;
-  will-change: transform, opacity;
-  animation: tokenCoalesce var(--tok-dur, 400ms) cubic-bezier(0.45, 0.04, 0.62, 0.95) var(--tok-delay, 0ms) forwards;
+  will-change: transform, opacity, filter;
+  animation: tokenSwallow var(--tok-dur, 480ms) cubic-bezier(0.42, 0.02, 0.58, 0.96) var(--tok-delay, 0ms) forwards;
 }
 
 .liquid-token-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: 7px;
   display: block;
 }
 
@@ -4396,12 +4545,23 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
   padding: 3px;
 }
 
-.liquid-token.is-text {
+.liquid-token.is-word {
+  padding: 4px 10px;
+  border-radius: 999px;
   background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 0.7rem;
-  border-color: var(--accent-border);
-  max-width: 180px;
+  border-color: rgba(0, 102, 238, 0.28);
+  color: var(--text-strong);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+[data-theme="dark"] .liquid-token.is-word {
+  border-color: rgba(96, 165, 250, 0.4);
+}
+
+.liquid-token.is-file {
+  max-width: 150px;
 }
 
 .liquid-token-label {
@@ -4410,11 +4570,27 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
   white-space: nowrap;
 }
 
-@keyframes tokenCoalesce {
-  0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
-  22% { opacity: 1; transform: translate(calc(var(--dx) * 0.14), calc(var(--dy) * 0.14 - 14px)) rotate(calc(var(--rot) * 0.35)) scale(1.03); }
-  78% { opacity: 0.92; transform: translate(calc(var(--dx) * 0.88), calc(var(--dy) * 0.88)) rotate(var(--rot)) scale(0.32); }
-  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) * 1.25)) scale(0.12); }
+@keyframes tokenSwallow {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+  30% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate(var(--arc-x, calc(var(--dx) * 0.28)), var(--arc-y, calc(var(--dy) * 0.28 - 10px))) rotate(calc(var(--rot) * 0.45)) scale(0.92);
+  }
+  76% {
+    opacity: 0.88;
+    filter: blur(0.6px);
+    transform: translate(calc(var(--dx) * 0.86), calc(var(--dy) * 0.86)) rotate(var(--rot)) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(1.5px);
+    transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) * 1.25)) scale(0.06);
+  }
 }
 
 /* Concentric Water Ripples */
@@ -4434,11 +4610,11 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
 }
 
 @keyframes waterRipple {
-  0% { opacity: 0.42; transform: scale(0.24); }
+  0% { opacity: 0.44; transform: scale(0.24); }
   100% { opacity: 0; transform: scale(var(--rip-scale, 3.1)); }
 }
 
-/* Radial Splash Water Beads */
+/* Gravity-Arcing Splash Water Beads */
 .liquid-bead {
   position: fixed;
   left: var(--bead-x, 50vw);
@@ -4448,20 +4624,21 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
   margin-left: calc(var(--bead-size, 9px) * -0.5);
   margin-top: calc(var(--bead-size, 9px) * -0.5);
   border-radius: 50%;
-  background: radial-gradient(circle at 32% 30%, #93C5FD 0%, var(--accent) 55%, #004BB5 100%);
+  background: radial-gradient(circle at 32% 30%, #CBE7FF 0%, #3B82F6 46%, var(--accent) 72%, #0042A8 100%);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.72);
   will-change: transform, opacity;
-  animation: waterBeadArc var(--bead-dur, 420ms) cubic-bezier(0.16, 1, 0.3, 1) var(--bead-delay, 0ms) forwards;
+  animation: waterBeadArc var(--bead-dur, 440ms) cubic-bezier(0.16, 1, 0.3, 1) var(--bead-delay, 0ms) forwards;
 }
 
 @keyframes waterBeadArc {
-  0% { opacity: 0.95; transform: translate(0, 0) scale(0.5); }
-  35% { opacity: 1; transform: translate(calc(var(--bx) * 0.62), calc(var(--by) * 0.62 - 10px)) scale(1.05); }
-  100% { opacity: 0; transform: translate(var(--bx), calc(var(--by) + 18px)) scale(0.25); }
+  0% { opacity: 0.95; transform: translate(0, 0) scale(0.55); }
+  34% { opacity: 1; transform: translate(calc(var(--bx) * 0.6), calc(var(--by) * 0.6 - 8px)) scale(1.04); }
+  100% { opacity: 0; transform: translate(var(--bx), calc(var(--by) + 28px)) scale(0.24); }
 }
 
 /* FLIP Release Transition on Real Vault Items */
 .liquid-release-item {
-  transition: transform 420ms cubic-bezier(0.22, 1.14, 0.36, 1), opacity 280ms ease-out !important;
+  transition: transform 420ms cubic-bezier(0.22, 1.08, 0.36, 1), opacity 280ms ease-out !important;
   will-change: transform, opacity;
 }
 

@@ -1,11 +1,22 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.7.0';
+window.APP_VERSION = '2.8.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.7.0',
+    version: '2.8.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Gravity Drop & B2 Speed',
+    highlights: [
+      'Gravity-True Liquid Water-Drop Animation: When sending a drop, a refractive water orb forms, swallows your individual words and staged files with curved meniscus pull, stretches a pendant neck, and falls naturally downward under gravity',
+      'Direct Backblaze B2 Presigned Uploads (5× Faster): Mobile & web apps now stream directly to EU-Central object storage over 4× concurrent presigned PUT streams with zero Worker proxy bottleneck',
+      'Instant Upload Start: Skips wasteful client-side gzip compression on PDFs, Office docs, binaries, and files larger than 2 MB'
+    ]
+  },
+  {
+    version: '2.7.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Turbo B2 Uploads',
     highlights: [
       'Direct Backblaze B2 Presigned Uploads: Browsers now stream binary chunks directly to EU-Central object storage over parallel SigV4 presigned PUT URLs, eliminating the Worker proxy bottleneck and 99% stall',
