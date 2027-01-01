@@ -155,7 +155,7 @@ jobs:
             "sizeBytes": ${APK_SIZE},
             "minSupportedVersionCode": 10000,
             "mandatory": false,
-            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Direct Backblaze B2 presigned uploads (5x faster, 4x concurrent) + gravity-true liquid water-drop animations that swallow your words and files and fall downward.",
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Mobile horizontal swipe navigation (Send <-> Receive) with live finger tracking + sculpted 4-tile PIN creation & Share showcase.",
             "publishedAt": "${PUB_AT}"
           }
           EOF
@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Gravity-True Liquid Drop Animation: A refractive water orb swallows your words and attached files, swells with surface tension, and falls naturally downward under gravity\n• 5x Faster Direct Backblaze B2 Uploads: 4x concurrent presigned S3 uploads directly from device to EU-Central object storage with automatic proxy fallback\n• Instant Upload Start: Eliminates blocking pre-upload gzip compression on PDFs, Office docs, binaries, and files >2 MB"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Mobile Swipe Navigation: Swipe left to enter a PIN and swipe right to return to creating a drop with live finger tracking, haptics, and Android edge-back protection\n• Sculpted PIN Showcase: Cleaner Send layout, individual 4-tile hero Drop Code display, elevated QR plaque, and sleek link/share bar"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,10 +198,9 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • **Gravity-True Liquid Water-Drop Animations:** Creating a drop forms a refractive CSS water orb that swallows your individual words and staged files, swells heavier with surface-tension sloshing, stretches a pendant neck, and plunges naturally **downward** under gravity.
-            • **Direct Backblaze B2 Presigned Uploads (5× Faster):** Uploads now stream directly from the device to EU-Central B2 object storage across 4 parallel streams (no Worker proxy bottleneck), with seamless proxy fallback.
-            • **Instant Upload Start:** Skips wasteful client-side whole-file gzip compression on PDFs, Office docs, binaries, and files > 2 MB.
-            • **Direct Link QR Mode (included):** Sending only a single URL lets QR scanners jump straight to that link.
+            • **Mobile Swipe Navigation:** Swipe left on **Send** to jump straight to entering a PIN, and swipe right on **Receive** to return to creating a drop — with live finger tracking, tab-indicator scrubbing, haptic feedback, and Android system edge-back protection.
+            • **Simpler, Polished PIN Creation & Share UI:** Redesigned sculpted 4-tile hero Drop Code card, elevated QR gallery plaque, sleek compact Share bar, and cleaner, calmer Send controls.
+            • **Includes v2.8.0:** Gravity-true downward liquid water-drop animations and 5× faster direct Backblaze B2 uploads.
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.8.0';
+window.APP_VERSION = '2.9.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.8.0',
+    version: '2.9.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Swipe & PIN Polish',
+    highlights: [
+      'Mobile Swipe Navigation: Swipe left on Send to jump straight to entering a PIN, and swipe right to return to creating a drop — with live finger tracking, tab scrubbing, haptics, and Android edge-back protection',
+      'Sculpted PIN Creation & Share Showcase: Redesigned 4-tile hero Drop Code card, cleaner elevated QR plaque, sleek single-group Share bar, and quieter Send controls'
+    ]
+  },
+  {
+    version: '2.8.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Gravity Drop & B2 Speed',
     highlights: [
       'Gravity-True Liquid Water-Drop Animation: When sending a drop, a refractive water orb forms, swallows your individual words and staged files with curved meniscus pull, stretches a pendant neck, and falls naturally downward under gravity',

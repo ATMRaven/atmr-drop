@@ -1308,6 +1308,7 @@
     safeRun('connectivity', setupConnectivityBanner);
     safeRun('globalDrop', setupGlobalWindowDrop);
     safeRun('tabs', setupTabs);
+    safeRun('swipe', setupSwipeNavigation);
     safeRun('pinInputs', setupPinInputs);
     safeRun('sendForm', setupSendForm);
     safeRun('dropzone', setupDropzone);
@@ -1695,23 +1696,217 @@
     triggerHaptic('light');
     activeTab = tab === 'receive' ? 'receive' : 'send';
     syncTabControlIndicator();
+
+    const dirClass = opts.direction === 'right'
+      ? 'slide-from-right'
+      : opts.direction === 'left'
+        ? 'slide-from-left'
+        : '';
+
+    [viewSend, viewReceive].forEach(v => {
+      if (v) v.classList.remove('slide-from-left', 'slide-from-right');
+    });
+
     if (activeTab === 'send') {
       tabSend.classList.add('active');
       tabSend.setAttribute('aria-selected', 'true');
       tabReceive.classList.remove('active');
       tabReceive.setAttribute('aria-selected', 'false');
       showView('send');
+      if (dirClass && viewSend) viewSend.classList.add(dirClass);
     } else {
       tabReceive.classList.add('active');
       tabReceive.setAttribute('aria-selected', 'true');
       tabSend.classList.remove('active');
       tabSend.setAttribute('aria-selected', 'false');
       showView('receive');
+      if (dirClass && viewReceive) viewReceive.classList.add(dirClass);
       setTimeout(() => {
-        if (!opts.focusTab && pinCells[0]) pinCells[0].focus();
+        if (!opts.focusTab && !opts.fromSwipe && pinCells[0]) pinCells[0].focus();
         checkClipboardForPin();
       }, 100);
     }
+  }
+
+  // --- MOBILE HORIZONTAL SWIPE NAVIGATION (Send <-> Receive) ---
+  function setupSwipeNavigation() {
+    const card = document.querySelector('.app-card');
+    const tabCtrl = document.querySelector('.tab-control');
+    const tabIndicator = tabCtrl ? tabCtrl.querySelector('.tab-indicator') : null;
+    if (!card) return;
+
+    const EDGE_GUARD_PX = 24;
+    const AXIS_SLOP_PX = 10;
+    const COMMIT_DIST_PX = 56;
+    const FLICK_DIST_PX = 28;
+    const FLICK_VELOCITY = 0.35;
+
+    let tracking = false;
+    let locked = null; // 'h' | 'v' | null
+    let startX = 0;
+    let startY = 0;
+    let lastDx = 0;
+    let startTime = 0;
+    let activePanel = null;
+
+    function isBlockedByOverlay() {
+      return Boolean(
+        document.querySelector(
+          '.modal-backdrop:not(.hidden), .qr-scanner-modal:not(.hidden), .vault-drawer:not(.hidden), .popover:not(.hidden)'
+        )
+      );
+    }
+
+    function isInteractiveStart(target) {
+      if (!target || !target.closest) return false;
+      if (target.closest('textarea, input, select, option, [contenteditable="true"], [contenteditable=""]')) {
+        return true;
+      }
+      const scrollStrip = target.closest('.staged-chips-list');
+      if (scrollStrip && scrollStrip.scrollWidth > scrollStrip.clientWidth + 4) {
+        return true;
+      }
+      return false;
+    }
+
+    function resetDragVisuals(animate) {
+      card.classList.remove('is-swiping');
+      if (tabCtrl) tabCtrl.classList.remove('is-swiping');
+
+      if (tabIndicator) {
+        if (animate) {
+          tabIndicator.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
+          tabIndicator.style.transform = '';
+          setTimeout(() => { tabIndicator.style.transition = ''; }, 220);
+        } else {
+          tabIndicator.style.transition = '';
+          tabIndicator.style.transform = '';
+        }
+      }
+
+      const panel = activePanel;
+      if (panel) {
+        if (animate) {
+          panel.style.transition = 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+          panel.style.transform = '';
+          panel.style.opacity = '';
+          setTimeout(() => {
+            panel.style.transition = '';
+          }, 220);
+        } else {
+          panel.style.transition = '';
+          panel.style.transform = '';
+          panel.style.opacity = '';
+        }
+      }
+    }
+
+    card.addEventListener('touchstart', (e) => {
+      if (currentView !== 'send' && currentView !== 'receive') return;
+      if (activeUploadAbort) return;
+      if (e.touches.length !== 1) return;
+      if (isBlockedByOverlay()) return;
+      if (isInteractiveStart(e.target)) return;
+
+      const t = e.touches[0];
+      const vw = window.innerWidth || document.documentElement.clientWidth || 390;
+      // Preserve Android system edge-back gesture
+      if (t.clientX < EDGE_GUARD_PX || t.clientX > vw - EDGE_GUARD_PX) return;
+
+      tracking = true;
+      locked = null;
+      startX = t.clientX;
+      startY = t.clientY;
+      lastDx = 0;
+      startTime = Date.now();
+      activePanel = currentView === 'send' ? viewSend : viewReceive;
+    }, { passive: true });
+
+    card.addEventListener('touchmove', (e) => {
+      if (!tracking || !activePanel) return;
+      if (e.touches.length !== 1) {
+        tracking = false;
+        resetDragVisuals(true);
+        return;
+      }
+
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+
+      if (locked === null) {
+        if (Math.abs(dx) < AXIS_SLOP_PX && Math.abs(dy) < AXIS_SLOP_PX) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.35) {
+          locked = 'h';
+          card.classList.add('is-swiping');
+          if (tabCtrl) tabCtrl.classList.add('is-swiping');
+        } else {
+          locked = 'v';
+          tracking = false;
+          return;
+        }
+      }
+
+      if (locked !== 'h') return;
+      lastDx = dx;
+
+      const validDir = (currentView === 'send' && dx < 0) || (currentView === 'receive' && dx > 0);
+      if (validDir) {
+        const damped = Math.max(-96, Math.min(96, dx * 0.42));
+        const op = 1 - Math.min(0.22, Math.abs(dx) / 520);
+        activePanel.style.transform = `translate3d(${damped.toFixed(1)}px, 0, 0)`;
+        activePanel.style.opacity = op.toFixed(3);
+
+        if (tabIndicator) {
+          const progress = Math.min(1, Math.abs(dx) / 220);
+          const pct = currentView === 'send' ? progress * 100 : (1 - progress) * 100;
+          tabIndicator.style.transform = `translateX(${pct.toFixed(1)}%)`;
+        }
+      } else {
+        // Gentle rubber-band resistance at boundary
+        const rubber = Math.max(-16, Math.min(16, dx * 0.08));
+        activePanel.style.transform = `translate3d(${rubber.toFixed(1)}px, 0, 0)`;
+        activePanel.style.opacity = '1';
+      }
+    }, { passive: true });
+
+    function finishSwipe() {
+      if (!tracking) return;
+      const wasLockedH = locked === 'h';
+      const dx = lastDx;
+      const dt = Math.max(1, Date.now() - startTime);
+      const velocity = Math.abs(dx) / dt;
+      tracking = false;
+      locked = null;
+
+      if (!wasLockedH) {
+        activePanel = null;
+        return;
+      }
+
+      const validDir = (currentView === 'send' && dx < 0) || (currentView === 'receive' && dx > 0);
+      const shouldCommit = validDir && (Math.abs(dx) >= COMMIT_DIST_PX || (Math.abs(dx) >= FLICK_DIST_PX && velocity >= FLICK_VELOCITY));
+
+      if (shouldCommit) {
+        const targetTab = currentView === 'send' ? 'receive' : 'send';
+        const direction = targetTab === 'receive' ? 'right' : 'left';
+        resetDragVisuals(false);
+        activePanel = null;
+        switchTab(targetTab, { direction, fromSwipe: true });
+      } else {
+        resetDragVisuals(true);
+        activePanel = null;
+      }
+    }
+
+    card.addEventListener('touchend', finishSwipe, { passive: true });
+    card.addEventListener('touchcancel', () => {
+      if (!tracking) return;
+      tracking = false;
+      locked = null;
+      resetDragVisuals(true);
+      activePanel = null;
+    }, { passive: true });
   }
 
   function showView(viewName) {

@@ -435,6 +435,11 @@
           </button>
         </div>
 
+        <div class="swipe-hint-bar" aria-hidden="true">
+          <span>Swipe left to enter a code</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+        </div>
+
       </section>
 
       <!-- ================= VIEW 2: RECEIVE ================= -->
@@ -479,6 +484,11 @@
           </button>
         </div>
 
+        <div class="swipe-hint-bar" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          <span>Swipe right to create a drop</span>
+        </div>
+
       </section>
 
       <!-- ================= VIEW 3: SHARE ================= -->
@@ -504,7 +514,10 @@
           <span class="pin-hero-ripple" aria-hidden="true"></span>
           <span class="pin-label">Drop Code</span>
           <span id="share-pin-code" class="pin-hero-digits">----</span>
-          <span class="pin-hint" id="pin-copy-hint">Tap to copy</span>
+          <span class="pin-hint-row">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span class="pin-hint" id="pin-copy-hint">Tap to copy</span>
+          </span>
         </button>
 
         <div id="share-badges-row" class="share-badges-row">
@@ -519,6 +532,28 @@
           <div id="share-p2p-badge" class="badge-pill green-pill">
             <span class="p2p-dot"></span>
             <span id="share-p2p-text">Direct LAN Ready</span>
+          </div>
+        </div>
+
+        <div class="share-qr-wrapper">
+          <div id="share-qrcode-canvas" class="clean-qr-box"></div>
+          <div class="qr-meta-row">
+            <span class="qr-hint" id="share-qr-hint">Scan to open on another device</span>
+            <div class="qr-meta-actions">
+              <button type="button" id="btn-toggle-share-qr-mode" class="composer-mini-btn accent hidden">Direct QR: On</button>
+              <button type="button" id="btn-save-qr" class="composer-mini-btn">Save QR</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="copy-url-group">
+          <input type="text" id="share-direct-url" class="clean-input readonly" readonly aria-label="Direct share link">
+          <div class="copy-url-actions">
+            <button type="button" id="btn-copy-url" class="btn-secondary">Copy Link</button>
+            <button type="button" id="btn-native-share" class="btn-primary btn-share-native">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+              <span>Share</span>
+            </button>
           </div>
         </div>
 
@@ -548,28 +583,6 @@
 
           <div id="share-files-box" class="share-files-box hidden">
             <div class="share-files-chips" id="share-files-chips"></div>
-          </div>
-        </div>
-
-        <div class="share-qr-wrapper">
-          <div id="share-qrcode-canvas" class="clean-qr-box"></div>
-          <div class="qr-meta-row">
-            <span class="qr-hint" id="share-qr-hint">Scan to open on another device</span>
-            <div class="qr-meta-actions">
-              <button type="button" id="btn-toggle-share-qr-mode" class="composer-mini-btn accent hidden">Direct QR: On</button>
-              <button type="button" id="btn-save-qr" class="composer-mini-btn">Save QR</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="copy-url-group">
-          <input type="text" id="share-direct-url" class="clean-input readonly" readonly aria-label="Direct share link">
-          <div class="copy-url-actions">
-            <button type="button" id="btn-copy-url" class="btn-secondary">Copy Link</button>
-            <button type="button" id="btn-native-share" class="btn-primary btn-share-native">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-              <span>Share</span>
-            </button>
           </div>
         </div>
 
