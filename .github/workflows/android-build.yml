@@ -155,7 +155,7 @@ jobs:
             "sizeBytes": ${APK_SIZE},
             "minSupportedVersionCode": 10000,
             "mandatory": false,
-            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Creative liquid water-drop animations — text and files merge into a glossy water droplet that launches upward on Send, streaks down and splashes open to release Vault items on Receive, plus boot droplet splash.",
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Direct Link QR mode — when sending only a single URL with no files or extra text, scanning the QR opens that link directly instead of the Drop UI.",
             "publishedAt": "${PUB_AT}"
           }
           EOF
@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Liquid Drop Send Animation: Your typed text and files lift off and merge into a single glossy water droplet that squashes, wobbles, and launches upward\n• Liquid Splash Release on Receive: Incoming drops streak down as a water droplet that splashes open, releasing your notes, photos, and files smoothly into place\n• Boot Droplet Splash: Opening the app animates a water droplet falling into the brand mark with ripples"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Direct Link QR Mode: When sending only a single URL (no files or extra text), scanning the QR code opens that link directly instead of the Drop UI\n• Live Share Switcher & Scanner Support: Toggle between Direct QR and Drop QR live on the Share screen, and open external QR links directly from the in-app scanner"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,9 +198,9 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • **Liquid Drop Send Animation:** Creating a drop lifts your real text snippet and staged file thumbnails/chips off the form and merges them into a single glossy cobalt water droplet that wobbles, squashes, and launches upward with ripples.
-            • **Liquid Splash Release on Receive:** Retrieving a drop sends a water droplet streaking down through the screen that bursts open with radial water beads and concentric ripples, releasing your real Vault notes, media cards, and file rows smoothly into place via FLIP animation.
-            • **Boot Droplet Splash:** First load animates a falling droplet into the brand mark with soft ripples as the interface blooms in (respects `prefers-reduced-motion`).
+            • **Direct Link QR Mode:** When sending only a single valid `http(s)` URL (no files and no extra text), enable **Direct Link QR** (appears contextually in Send and persistently in Advanced Options) so scanning the QR opens that link directly instead of the Drop UI.
+            • **Live Share Screen Switcher:** Flip between **Direct QR: On** and **Direct QR: Off** directly on the Share screen without re-creating the drop.
+            • **In-App Scanner Support:** Scanning an external link QR now opens it straight in the browser instead of failing PIN lookup.
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

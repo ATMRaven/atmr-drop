@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.5.0';
+window.APP_VERSION = '2.6.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.5.0',
+    version: '2.6.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Direct Link QR',
+    highlights: [
+      'Direct Link QR Mode: When sending only a single URL (no files and no extra text), enable Direct Link QR so scanning the QR code opens that destination directly instead of the Drop UI',
+      'Live Share QR Toggle & Scanner Support: Switch between Direct QR and Drop QR right on the Share screen without re-creating the drop, and open scanned external QR links directly in the in-app scanner'
+    ]
+  },
+  {
+    version: '2.5.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Liquid Motion',
     highlights: [
       'Liquid Drop Send Animation: When you create a drop, your typed note and attached files physically lift off and merge into a glossy cobalt water droplet that squashes, wobbles, and launches upward with ripples',

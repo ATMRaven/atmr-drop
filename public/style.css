@@ -2149,10 +2149,32 @@ header, nav, footer, button, .tab-control, .options-bar {
   height: 152px;
 }
 
+/* Direct Link QR Strip (contextual for pure single-URL drops) */
+.direct-qr-strip {
+  padding: 10px 12px;
+  border-radius: var(--r-box);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  animation: panelFade 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.share-qr-wrapper.is-direct-qr .clean-qr-box {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .qr-meta-row {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.qr-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .qr-hint {

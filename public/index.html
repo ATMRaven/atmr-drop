@@ -319,6 +319,21 @@
           </label>
         </div>
 
+        <!-- Contextual Direct Link QR Option (pure single URL only) -->
+        <div id="direct-qr-strip" class="direct-qr-strip hidden">
+          <label class="clean-toggle full-row">
+            <input type="checkbox" id="check-direct-qr-quick">
+            <span class="toggle-track"></span>
+            <span class="toggle-meta">
+              <span class="toggle-title">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                <span>Direct Link QR</span>
+              </span>
+              <span id="direct-qr-strip-desc" class="advanced-sublabel">QR scan opens link directly instead of Drop</span>
+            </span>
+          </label>
+        </div>
+
         <p id="ttl-limit-notice" class="inline-notice warning hidden">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
           <span>Files over 1 GB are capped at 1 hour expiry.</span>
@@ -368,6 +383,22 @@
                     <span>Zero-Database Link</span>
                   </span>
                   <span class="advanced-sublabel">Packed in URL fragment (0 DB writes, ≤ 2.5 MB, always encrypted)</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="advanced-divider"></div>
+
+            <div class="advanced-field">
+              <label class="clean-toggle full-row">
+                <input type="checkbox" id="check-direct-link-qr">
+                <span class="toggle-track"></span>
+                <span class="toggle-meta">
+                  <span class="toggle-title">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+                    <span>Direct Link QR</span>
+                  </span>
+                  <span class="advanced-sublabel">When sending only a single URL (no files/extra text), QR opens that link directly</span>
                 </span>
               </label>
             </div>
@@ -523,8 +554,11 @@
         <div class="share-qr-wrapper">
           <div id="share-qrcode-canvas" class="clean-qr-box"></div>
           <div class="qr-meta-row">
-            <span class="qr-hint">Scan to open on another device</span>
-            <button type="button" id="btn-save-qr" class="composer-mini-btn">Save QR</button>
+            <span class="qr-hint" id="share-qr-hint">Scan to open on another device</span>
+            <div class="qr-meta-actions">
+              <button type="button" id="btn-toggle-share-qr-mode" class="composer-mini-btn accent hidden">Direct QR: On</button>
+              <button type="button" id="btn-save-qr" class="composer-mini-btn">Save QR</button>
+            </div>
           </div>
         </div>
 

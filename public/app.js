@@ -28,6 +28,7 @@
   const SENDER_STORAGE_KEY = 'atmr_active_sender_drop';
   const VAULT_HISTORY_KEY = 'atmr_drop_vault_history';
   const THEME_STORAGE_KEY = 'atmr_drop_theme';
+  const DIRECT_LINK_QR_STORAGE_KEY = 'atmr_drop_direct_link_qr';
 
   function createFileId() {
     if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
@@ -1999,6 +2000,30 @@
     closeQrScanner();
 
     const raw = String(qrText).trim();
+
+    // 0. Handle Zero-DB URL hash links directly
+    if (raw.includes('zdrop=')) {
+      const parsedZero = parseZeroDbHash(raw);
+      if (parsedZero) {
+        loadZeroDbDrop(parsedZero.zdrop, parsedZero.key, parsedZero.pin);
+        return;
+      }
+    }
+
+    // 0b. Handle Direct Link QR codes pointing outside Drop
+    try {
+      const parsedUrl = new URL(raw);
+      if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+        const host = parsedUrl.host.toLowerCase();
+        const ownHost = (typeof window !== 'undefined' && window.location && window.location.host) ? window.location.host.toLowerCase() : '';
+        if (host && host !== 'drop.atmr.workers.dev' && host !== ownHost) {
+          showToast(`Opening ${parsedUrl.hostname}...`);
+          openExternalUrl(raw);
+          return;
+        }
+      }
+    } catch (_) {}
+
     let pin = '';
 
     // 1. Match URL path (e.g. https://drop.atmr.workers.dev/ABCD, /ABCD)
@@ -2046,16 +2071,96 @@
     }
   }
 
-  // --- ADVANCED OPTIONS (CUSTOM 4-CHAR PIN, E2EE & ZERO-DB INTERDEPENDENCE) ---
+  // --- DIRECT LINK QR (PURE SINGLE-URL) PREFERENCE & HELPERS ---
+  function extractPureSingleUrl(text, files = []) {
+    if (files && files.length > 0) return null;
+    const trimmed = String(text || '').trim();
+    if (!trimmed || /\s/.test(trimmed)) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname) {
+        return trimmed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function isDirectLinkQrEnabled() {
+    const check = document.getElementById('check-direct-link-qr');
+    if (check) return Boolean(check.checked);
+    try {
+      return localStorage.getItem(DIRECT_LINK_QR_STORAGE_KEY) === 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function setDirectLinkQrEnabled(enabled) {
+    const val = Boolean(enabled);
+    const checkAdv = document.getElementById('check-direct-link-qr');
+    const checkQuick = document.getElementById('check-direct-qr-quick');
+    if (checkAdv) checkAdv.checked = val;
+    if (checkQuick) checkQuick.checked = val;
+    try {
+      localStorage.setItem(DIRECT_LINK_QR_STORAGE_KEY, val ? 'true' : 'false');
+    } catch (_) {}
+    syncAdvancedIndicators();
+  }
+
+  function updateDirectQrStripVisibility() {
+    const strip = document.getElementById('direct-qr-strip');
+    if (!strip) return;
+    const pureUrl = extractPureSingleUrl(inputText ? inputText.value : '', stagedFiles);
+    if (!pureUrl) {
+      strip.classList.add('hidden');
+      return;
+    }
+    const checkQuick = document.getElementById('check-direct-qr-quick');
+    const desc = document.getElementById('direct-qr-strip-desc');
+    if (checkQuick) checkQuick.checked = isDirectLinkQrEnabled();
+    if (desc) {
+      try {
+        const host = new URL(pureUrl).hostname;
+        desc.textContent = `QR scan opens ${host} directly instead of Drop`;
+      } catch (_) {
+        desc.textContent = 'QR scan opens link directly instead of Drop';
+      }
+    }
+    strip.classList.remove('hidden');
+  }
+
+  // --- ADVANCED OPTIONS (CUSTOM 4-CHAR PIN, E2EE, ZERO-DB & DIRECT LINK QR) ---
   function syncAdvancedIndicators() {
     const dots = document.getElementById('advanced-active-dots');
     const customVal = inputCustomPin ? inputCustomPin.value.trim() : '';
-    const hasActive = Boolean(customVal || (checkE2EE && checkE2EE.checked) || (checkZeroDb && checkZeroDb.checked));
+    const checkDirectQr = document.getElementById('check-direct-link-qr');
+    const hasActive = Boolean(
+      customVal ||
+      (checkE2EE && checkE2EE.checked) ||
+      (checkZeroDb && checkZeroDb.checked) ||
+      (checkDirectQr && checkDirectQr.checked)
+    );
     if (dots) dots.classList.toggle('hidden', !hasActive);
     checkTotalStagedSize();
   }
 
   function setupAdvancedOptions() {
+    const checkDirectAdv = document.getElementById('check-direct-link-qr');
+    const checkDirectQuick = document.getElementById('check-direct-qr-quick');
+    let savedDirectQr = false;
+    try {
+      savedDirectQr = localStorage.getItem(DIRECT_LINK_QR_STORAGE_KEY) === 'true';
+    } catch (_) {}
+    if (checkDirectAdv) {
+      checkDirectAdv.checked = savedDirectQr;
+      checkDirectAdv.addEventListener('change', () => setDirectLinkQrEnabled(checkDirectAdv.checked));
+    }
+    if (checkDirectQuick) {
+      checkDirectQuick.checked = savedDirectQr;
+      checkDirectQuick.addEventListener('change', () => setDirectLinkQrEnabled(checkDirectQuick.checked));
+    }
+    updateDirectQrStripVisibility();
+    syncAdvancedIndicators();
     if (btnToggleAdvanced && advancedDrawer) {
       btnToggleAdvanced.addEventListener('click', () => {
         const isHidden = advancedDrawer.classList.contains('hidden');
@@ -2375,8 +2480,10 @@
     if (stagedFiles.length === 0) {
       stagedChipsList.classList.add('hidden');
       if (stagedHeader) stagedHeader.classList.add('hidden');
+      updateDirectQrStripVisibility();
       return;
     }
+    updateDirectQrStripVisibility();
     stagedChipsList.classList.remove('hidden');
     if (stagedHeader) stagedHeader.classList.remove('hidden');
     if (stagedSummary) {
@@ -2641,6 +2748,7 @@
           const payloadB64 = await CryptoEngine.packAndEncryptZeroDb(zeroPayload, e2eeKey);
           const directUrl = `${PUBLIC_ORIGIN}/#zdrop=${payloadB64}&k=${e2eeKeyB64}&p=${pin}`;
 
+          const pureSingleUrl = extractPureSingleUrl(text, stagedFiles);
           const data = {
             code: pin,
             directUrl,
@@ -2652,6 +2760,8 @@
             rawText: text,
             files: zeroFiles,
             e2eeKeyB64,
+            pureSingleUrl: pureSingleUrl || undefined,
+            directLinkQr: Boolean(pureSingleUrl && isDirectLinkQrEnabled()),
             itemCount: (text ? 1 : 0) + zeroFiles.length,
             fileCount: zeroFiles.length,
           };
@@ -2818,8 +2928,11 @@
         }
 
         playChime('success');
+        const pureSingleUrl = extractPureSingleUrl(text, stagedFiles);
         data.rawText = text;
         data.files = manifestFiles.length > 0 ? manifestFiles : (data.files || []);
+        data.pureSingleUrl = pureSingleUrl || undefined;
+        data.directLinkQr = Boolean(pureSingleUrl && isDirectLinkQrEnabled());
         activeDropData = data;
         isExplicitNewSend = false;
 
@@ -3859,10 +3972,17 @@
       }
     }
 
-    // Generate Vector SVG QR Code (lazy-loaded on demand)
-    if (shareQrcodeCanvas) {
+    // Generate Vector SVG QR Code (lazy-loaded on demand; supports Direct Link QR for pure single URLs)
+    const qrWrapper = shareQrcodeCanvas ? shareQrcodeCanvas.closest('.share-qr-wrapper') : null;
+    const qrHintEl = document.getElementById('share-qr-hint');
+    const btnToggleShareQr = document.getElementById('btn-toggle-share-qr-mode');
+    const pureUrl = data.pureSingleUrl || extractPureSingleUrl(displayText, files);
+    let useDirectQr = Boolean(pureUrl && data.directLinkQr);
+
+    function renderShareQrTarget(targetUrl) {
+      if (!shareQrcodeCanvas) return;
+      shareQrcodeCanvas.dataset.qrTarget = targetUrl;
       shareQrcodeCanvas.innerHTML = '';
-      const targetUrl = data.directUrl;
       ensureQrCodeLib().then(() => {
         try {
           if (typeof window.qrcode === 'function') {
@@ -3897,6 +4017,48 @@
         console.error('Failed to load QR library:', err);
       });
     }
+
+    function applyShareQrMode() {
+      const targetUrl = (useDirectQr && pureUrl) ? pureUrl : data.directUrl;
+      renderShareQrTarget(targetUrl);
+      if (qrWrapper) qrWrapper.classList.toggle('is-direct-qr', Boolean(useDirectQr && pureUrl));
+      if (qrHintEl) {
+        if (useDirectQr && pureUrl) {
+          try {
+            qrHintEl.textContent = `Scans directly to ${new URL(pureUrl).hostname}`;
+          } catch (_) {
+            qrHintEl.textContent = 'Scans directly to link';
+          }
+        } else {
+          qrHintEl.textContent = 'Scan to open on another device';
+        }
+      }
+      if (btnToggleShareQr) {
+        if (pureUrl) {
+          btnToggleShareQr.classList.remove('hidden');
+          btnToggleShareQr.textContent = useDirectQr ? 'Direct QR: On' : 'Direct QR: Off';
+          btnToggleShareQr.className = useDirectQr ? 'composer-mini-btn accent' : 'composer-mini-btn';
+        } else {
+          btnToggleShareQr.classList.add('hidden');
+        }
+      }
+    }
+
+    if (btnToggleShareQr) {
+      btnToggleShareQr.onclick = () => {
+        if (!pureUrl) return;
+        useDirectQr = !useDirectQr;
+        data.directLinkQr = useDirectQr;
+        if (activeDropData && activeDropData.code === data.code) {
+          activeDropData.directLinkQr = useDirectQr;
+          try { localStorage.setItem(SENDER_STORAGE_KEY, JSON.stringify(activeDropData)); } catch (_) {}
+        }
+        applyShareQrMode();
+        showToast(useDirectQr ? 'QR now opens the link directly' : 'QR now opens the Drop page');
+      };
+    }
+
+    applyShareQrMode();
 
     // Start Countdown
     startCountdown(data.expiresAt, shareTimeLeft, () => {
@@ -4832,8 +4994,10 @@
       if (liveStats) liveStats.classList.add('hidden');
       if (hintEl) hintEl.classList.remove('hidden');
       if (clearBtn) clearBtn.classList.add('hidden');
+      updateDirectQrStripVisibility();
       return;
     }
+    updateDirectQrStripVisibility();
     if (hintEl) hintEl.classList.add('hidden');
     if (clearBtn) clearBtn.classList.remove('hidden');
     liveInputBar.classList.remove('hidden');
