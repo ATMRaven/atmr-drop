@@ -8,7 +8,7 @@ export interface FileEntry {
   chunkSize?: number;
   e2eeMode?: 'single' | 'chunked-v2';
   inlineDataBase64?: string; // Stripped from public API responses
-  storageBackend?: 'd1-inline' | 'sanity-cdn';
+  storageBackend?: 'd1-inline' | 'sanity-cdn' | 'b2-direct';
   compressed?: string; // Optional compression algorithm e.g. 'gzip'
 }
 
@@ -57,6 +57,7 @@ export interface SystemStatusResponse {
     metadataDatabase: string;
     binaryStorage: string;
     sanityConfigured: boolean;
+    b2Configured?: boolean;
     d1Configured: boolean;
   };
   features: {
@@ -119,5 +120,10 @@ export interface Env {
   SANITY_API_TOKEN?: string;
   SANITY_PROJECT_ID?: string;
   SANITY_DATASET?: string;
+  B2_ENDPOINT?: string;
+  B2_REGION?: string;
+  B2_BUCKET?: string;
+  B2_KEY_ID?: string;
+  B2_APP_KEY?: string;
   APK_DEPLOY_KEY?: string;
 }

@@ -640,8 +640,11 @@
 
   // --- NATIVE BROWSER GZIP STREAMING UTILITIES ---
   async function compressFileIfBeneficial(fileBlob, fileName) {
+    if (!fileBlob || fileBlob.size > 2 * 1024 * 1024 || fileBlob.size < 1024) {
+      return { blob: fileBlob, isCompressed: false };
+    }
     const lower = (fileName || '').toLowerCase();
-    const alreadyCompressed = /\.(zip|gz|tar|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|webm|mp3|m4a|aac|flac|ogg|jpg|jpeg|png|webp|gif|avif|heic|apk)$/.test(lower);
+    const alreadyCompressed = /\.(zip|gz|tar|tgz|bz2|xz|7z|rar|mp4|mov|avi|mkv|webm|mp3|m4a|aac|flac|ogg|opus|m4v|3gp|jpg|jpeg|png|webp|gif|avif|heic|apk|pdf|docx|xlsx|pptx|epub|exe|msi|dmg|iso|bin|img|deb|rpm|wasm|woff2|psd|ts)$/.test(lower);
     if (alreadyCompressed || typeof CompressionStream === 'undefined') {
       return { blob: fileBlob, isCompressed: false };
     }
@@ -2661,6 +2664,12 @@
       btnCancelUpload.addEventListener('click', () => {
         if (activeUploadAbort) {
           activeUploadAbort.aborted = true;
+          if (activeUploadAbort.xhrs && activeUploadAbort.xhrs.size > 0) {
+            for (const xhr of activeUploadAbort.xhrs) {
+              try { xhr.abort(); } catch (_) {}
+            }
+            activeUploadAbort.xhrs.clear();
+          }
           if (activeUploadAbort.currentXhr) {
             try { activeUploadAbort.currentXhr.abort(); } catch (_) {}
           }
@@ -2798,12 +2807,27 @@
           return;
         }
 
-        // --- OPTION B: CLOUDFLARE D1 + SANITY CDN DROP (128 KB INLINE IN D1 + 24 MB SANITY CHUNKS + CHUNKED E2EE V2) ---
+        // --- OPTION B: CLOUDFLARE D1 + BACKBLAZE B2 DIRECT S3 (128 KB INLINE + ADAPTIVE PARALLEL CHUNKS + E2EE V2) ---
         const MAX_CIPHER_CHUNK = 24 * 1024 * 1024;
         const E2EE_OVERHEAD = 28; // 12B IV + 16B AES-GCM Auth Tag
-        const PLAIN_CHUNK_SIZE = isEncrypted ? (MAX_CIPHER_CHUNK - E2EE_OVERHEAD) : MAX_CIPHER_CHUNK;
         const INLINE_THRESHOLD = 128 * 1024;
         const manifestFiles = [];
+
+        function chooseChunkSizes(effectiveSize, encryptedFlag) {
+          const overhead = encryptedFlag ? E2EE_OVERHEAD : 0;
+          let cipherChunkSize = MAX_CIPHER_CHUNK;
+          if (effectiveSize <= 8 * 1024 * 1024) {
+            cipherChunkSize = MAX_CIPHER_CHUNK; // single chunk, zero split overhead
+          } else if (effectiveSize <= 64 * 1024 * 1024) {
+            cipherChunkSize = 4 * 1024 * 1024; // parallelize across 4 concurrent streams
+          } else if (effectiveSize <= 256 * 1024 * 1024) {
+            cipherChunkSize = 8 * 1024 * 1024;
+          } else {
+            cipherChunkSize = Math.min(MAX_CIPHER_CHUNK, Math.max(16 * 1024 * 1024, Math.ceil(effectiveSize / 490) + E2EE_OVERHEAD));
+          }
+          const plainChunkSize = cipherChunkSize - overhead;
+          return { cipherChunkSize, plainChunkSize };
+        }
 
         for (const file of stagedFiles) {
           let inlineDataBase64 = undefined;
@@ -2845,7 +2869,8 @@
           if (!isInlined && isEncrypted) {
             fileE2eeMode = 'chunked-v2';
           }
-          const chunkCount = isInlined ? 0 : Math.max(1, Math.ceil(effectiveSize / PLAIN_CHUNK_SIZE));
+          const { cipherChunkSize, plainChunkSize } = chooseChunkSizes(effectiveSize, isEncrypted);
+          const chunkCount = isInlined ? 0 : Math.max(1, Math.ceil(effectiveSize / plainChunkSize));
           manifestFiles.push({
             id: file.id,
             name: file.name,
@@ -2853,7 +2878,8 @@
             type: file.type,
             size: file.size,
             chunkCount,
-            chunkSize: isInlined ? 0 : MAX_CIPHER_CHUNK,
+            chunkSize: isInlined ? 0 : cipherChunkSize,
+            plainChunkSize: isInlined ? 0 : plainChunkSize,
             e2eeMode: fileE2eeMode,
             inlineDataBase64,
             compressed: isGzipped ? 'gzip' : undefined,
@@ -2878,6 +2904,7 @@
           files: manifestFiles.map(f => {
             const copy = Object.assign({}, f);
             delete copy.uploadHandle;
+            delete copy.plainChunkSize;
             return copy;
           })
         };
@@ -2919,7 +2946,7 @@
             coalesceAnim.abort();
             coalesceAnim = null;
           }
-          await uploadFileChunksWithProgress(data.code, filesToChunk, PLAIN_CHUNK_SIZE, e2eeKey, data.uploadToken);
+          await uploadFileChunksWithProgress(data.code, filesToChunk, e2eeKey, data.uploadToken, data.directUpload);
           await LiquidDropStage.playQuickLaunch();
         } else if (coalesceAnim) {
           await coalesceAnim.waitReady;
@@ -2983,80 +3010,269 @@
     });
   }
 
-  // Multi-Part Chunk Upload with Real-Time Speed, Cancel & Exponential Retry
-  async function uploadFileChunksWithProgress(code, files, plainSliceSize, e2eeKey, uploadToken) {
+  // Multi-Part Concurrent Chunk Upload (Direct Backblaze B2 S3 Presigned PUT + 4x Worker Pool + Proxy Fallback)
+  async function uploadFileChunksWithProgress(code, files, e2eeKey, uploadToken, directUpload) {
     uploadProgressContainer.classList.remove('hidden');
     uploadProgressBar.style.width = '0%';
     uploadPercentBadge.textContent = '0%';
 
-    activeUploadAbort = { aborted: false, currentXhr: null };
-    const totalBytes = files.reduce((acc, f) => acc + ((f.fileHandle && f.fileHandle.size) || f.size || 0), 0);
-    let bytesUploadedAcrossFiles = 0;
+    const abortCtrl = { aborted: false, xhrs: new Set(), currentXhr: null };
+    activeUploadAbort = abortCtrl;
+
+    const useDirectB2 = Boolean(directUpload && directUpload.provider === 'b2');
+    const urlMap = new Map();
+    if (useDirectB2 && directUpload.urls && typeof directUpload.urls === 'object') {
+      for (const [fId, list] of Object.entries(directUpload.urls)) {
+        if (Array.isArray(list)) {
+          list.forEach((u, idx) => {
+            if (u) urlMap.set(`${fId}:${idx}`, u);
+          });
+        }
+      }
+    }
+
+    // Build flat task queue across all files & chunks
+    const tasks = [];
+    const fileMetaStats = new Map(); // fileId -> { chunkCount, directCount, proxyCount }
+    let totalBytes = 0;
+
+    for (const file of files) {
+      const actualSize = file.fileHandle ? file.fileHandle.size : file.size;
+      const plainSliceSize = file.plainChunkSize || file.chunkSize || (24 * 1024 * 1024);
+      const chunkCount = Math.max(1, Math.ceil(actualSize / plainSliceSize));
+      fileMetaStats.set(file.id, { file, chunkCount, directCount: 0, proxyCount: 0 });
+      totalBytes += actualSize;
+
+      for (let cIdx = 0; cIdx < chunkCount; cIdx++) {
+        const start = cIdx * plainSliceSize;
+        const end = Math.min(actualSize, start + plainSliceSize);
+        tasks.push({
+          key: `${file.id}:${cIdx}`,
+          file,
+          fileId: file.id,
+          chunkIndex: cIdx,
+          chunkCount,
+          start,
+          end,
+          plainBytes: end - start,
+        });
+      }
+    }
+
+    // Fetch any missing presigned URLs in batches of 100 (e.g. drops with > 200 chunks)
+    if (useDirectB2) {
+      const missingRefs = tasks
+        .filter((t) => !urlMap.has(t.key))
+        .map((t) => ({ fileId: t.fileId, chunkIndex: t.chunkIndex }));
+      const presignPath = directUpload.presignEndpoint || `/api/drop/${code}/presign`;
+      for (let i = 0; i < missingRefs.length; i += 100) {
+        if (abortCtrl.aborted) throw new Error('Upload cancelled');
+        const batch = missingRefs.slice(i, i + 100);
+        const pRes = await fetch(getApiUrl(presignPath), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(uploadToken ? { 'X-Upload-Token': uploadToken } : {})
+          },
+          body: JSON.stringify({ chunks: batch })
+        });
+        if (!pRes.ok) {
+          throw new Error(`Failed to presign upload URLs (${pRes.status})`);
+        }
+        const pData = await pRes.json();
+        if (pData && pData.urls) {
+          for (const [k, u] of Object.entries(pData.urls)) {
+            if (u) urlMap.set(k, u);
+          }
+        }
+      }
+    }
+
+    const loadedByTask = new Map();
+    let completedTasks = 0;
     const startTime = Date.now();
+    const directCommittedRefs = [];
+    const proxyFallbackFiles = new Set();
 
-    try {
-      for (let fIdx = 0; fIdx < files.length; fIdx++) {
-        const file = files[fIdx];
-        const actualSize = file.fileHandle ? file.fileHandle.size : file.size;
-        const chunkCount = Math.max(1, Math.ceil(actualSize / plainSliceSize));
+    function refreshAggregateProgress(label) {
+      let loadedSum = 0;
+      for (const v of loadedByTask.values()) loadedSum += v;
+      const pct = Math.min(99, Math.round((loadedSum / (totalBytes || 1)) * 100));
+      uploadProgressBar.style.width = pct + '%';
+      uploadPercentBadge.textContent = pct + '%';
+      uploadBytesText.textContent = `${formatBytes(loadedSum)} / ${formatBytes(totalBytes)}`;
+      const elapsedSec = (Date.now() - startTime) / 1000;
+      if (elapsedSec > 0.25) {
+        uploadSpeedText.textContent = `${formatBytes(loadedSum / elapsedSec)}/s`;
+      }
+      if (label) {
+        uploadStatusText.textContent = label;
+      }
+    }
 
-        for (let cIdx = 0; cIdx < chunkCount; cIdx++) {
-          if (activeUploadAbort.aborted) {
-            throw new Error('Upload cancelled');
-          }
+    const CONCURRENCY = Math.min(4, tasks.length || 1);
+    let nextTaskIdx = 0;
 
-          const start = cIdx * plainSliceSize;
-          const end = Math.min(actualSize, start + plainSliceSize);
-          let chunkBlob = file.fileHandle.slice(start, end);
+    async function runWorker() {
+      while (true) {
+        if (abortCtrl.aborted) throw new Error('Upload cancelled');
+        const idx = nextTaskIdx++;
+        if (idx >= tasks.length) return;
 
-          if (e2eeKey) {
-            const buffer = await chunkBlob.arrayBuffer();
-            const encrypted = await CryptoEngine.encryptBytes(buffer, e2eeKey);
-            chunkBlob = new Blob([encrypted], { type: 'application/octet-stream' });
-          }
-
-          uploadStatusText.textContent = `Uploading ${file.name} (Chunk ${cIdx + 1}/${chunkCount})...`;
-
-          let attempt = 0;
-          let uploadedChunk = false;
-          while (!uploadedChunk && attempt < 3) {
-            if (activeUploadAbort.aborted) {
-              throw new Error('Upload cancelled');
-            }
-            attempt++;
-            try {
-              await uploadSingleChunkXHR(code, file.id, cIdx, chunkBlob, uploadToken, (chunkLoaded) => {
-                const currentTotal = bytesUploadedAcrossFiles + chunkLoaded;
-                const pct = Math.min(99, Math.round((currentTotal / (totalBytes || 1)) * 100));
-                uploadProgressBar.style.width = pct + '%';
-                uploadPercentBadge.textContent = pct + '%';
-                uploadBytesText.textContent = `${formatBytes(currentTotal)} / ${formatBytes(totalBytes)}`;
-                const elapsedSec = (Date.now() - startTime) / 1000;
-                if (elapsedSec > 0.3) {
-                  uploadSpeedText.textContent = `${formatBytes(currentTotal / elapsedSec)}/s`;
-                }
-              }, activeUploadAbort);
-              uploadedChunk = true;
-            } catch (chunkErr) {
-              if (activeUploadAbort.aborted || attempt >= 3 || (chunkErr && chunkErr.noRetry)) {
-                throw chunkErr;
-              }
-              await new Promise(r => setTimeout(r, 500 * Math.pow(2, attempt - 1)));
-            }
-          }
-
-          bytesUploadedAcrossFiles += (end - start);
+        const task = tasks[idx];
+        let chunkBlob = task.file.fileHandle.slice(task.start, task.end);
+        if (e2eeKey) {
+          const buffer = await chunkBlob.arrayBuffer();
+          const encrypted = await CryptoEngine.encryptBytes(buffer, e2eeKey);
+          chunkBlob = new Blob([encrypted], { type: 'application/octet-stream' });
         }
 
-        if (chunkCount > 1) {
+        const directUrl = useDirectB2 ? urlMap.get(task.key) : null;
+        let uploadedDirect = false;
+        let uploadedProxy = false;
+
+        refreshAggregateProgress(
+          `Uploading ${tasks.length} ${tasks.length === 1 ? 'chunk' : 'chunks'} (${completedTasks}/${tasks.length} done)...`
+        );
+
+        if (directUrl) {
+          let attempt = 0;
+          let fallbackToProxy = false;
+          while (!uploadedDirect && attempt < 3) {
+            if (abortCtrl.aborted) throw new Error('Upload cancelled');
+            attempt++;
+            try {
+              await uploadChunkToDirectUrlXHR(directUrl, chunkBlob, (chunkLoaded) => {
+                const scaled = task.plainBytes > 0 ? Math.min(task.plainBytes, chunkLoaded) : 0;
+                loadedByTask.set(task.key, scaled);
+                refreshAggregateProgress();
+              }, abortCtrl);
+              uploadedDirect = true;
+            } catch (err) {
+              if (abortCtrl.aborted) throw err;
+              if (err && err.isCorsOrNetwork) {
+                if (attempt >= 2) {
+                  fallbackToProxy = true;
+                  break;
+                }
+              } else if (err && err.noRetry) {
+                throw err;
+              }
+              await new Promise((r) => setTimeout(r, 400 * Math.pow(2, attempt - 1)));
+            }
+          }
+          if (uploadedDirect) {
+            directCommittedRefs.push({ fileId: task.fileId, chunkIndex: task.chunkIndex });
+            const st = fileMetaStats.get(task.fileId);
+            if (st) st.directCount++;
+          } else if (fallbackToProxy) {
+            proxyFallbackFiles.add(task.fileId);
+          }
+        }
+
+        if (!uploadedDirect) {
+          let attempt = 0;
+          while (!uploadedProxy && attempt < 3) {
+            if (abortCtrl.aborted) throw new Error('Upload cancelled');
+            attempt++;
+            try {
+              await uploadSingleChunkXHR(code, task.fileId, task.chunkIndex, chunkBlob, uploadToken, (chunkLoaded) => {
+                const scaled = task.plainBytes > 0 ? Math.min(task.plainBytes, chunkLoaded) : 0;
+                loadedByTask.set(task.key, scaled);
+                refreshAggregateProgress();
+              }, abortCtrl);
+              uploadedProxy = true;
+            } catch (chunkErr) {
+              if (abortCtrl.aborted || attempt >= 3 || (chunkErr && chunkErr.noRetry)) {
+                throw chunkErr;
+              }
+              await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt - 1)));
+            }
+          }
+          if (uploadedProxy) {
+            const st = fileMetaStats.get(task.fileId);
+            if (st) st.proxyCount++;
+          }
+        }
+
+        loadedByTask.set(task.key, task.plainBytes);
+        completedTasks++;
+        refreshAggregateProgress(
+          `Uploading (${completedTasks}/${tasks.length} ${tasks.length === 1 ? 'chunk' : 'chunks'})...`
+        );
+      }
+    }
+
+    try {
+      const workers = [];
+      for (let w = 0; w < CONCURRENCY; w++) {
+        workers.push(runWorker());
+      }
+      await Promise.all(workers);
+
+      // Commit directly uploaded B2 chunks to D1 in batches of 20 (finalizing multi-chunk files on the last batch)
+      const directMultiChunkToFinalize = [];
+      for (const [fId, st] of fileMetaStats.entries()) {
+        if (st.chunkCount > 1 && st.proxyCount === 0 && st.directCount === st.chunkCount) {
+          directMultiChunkToFinalize.push(fId);
+        }
+      }
+
+      if (directCommittedRefs.length > 0) {
+        uploadStatusText.textContent = 'Finalizing drop...';
+        const commitPath = (directUpload && directUpload.commitEndpoint) || `/api/drop/${code}/commit-direct`;
+        const BATCH = 20;
+        for (let i = 0; i < directCommittedRefs.length; i += BATCH) {
+          if (abortCtrl.aborted) throw new Error('Upload cancelled');
+          const chunkBatch = directCommittedRefs.slice(i, i + BATCH);
+          const isLastBatch = i + BATCH >= directCommittedRefs.length;
+          const bodyObj = {
+            chunks: chunkBatch,
+            ...(isLastBatch && directMultiChunkToFinalize.length > 0
+              ? { finalizeFiles: directMultiChunkToFinalize }
+              : {})
+          };
+
+          let ok = false;
+          let attempts = 0;
+          let backoff = 200;
+          while (!ok && attempts < 4) {
+            if (abortCtrl.aborted) throw new Error('Upload cancelled');
+            attempts++;
+            const cRes = await fetch(getApiUrl(commitPath), {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(uploadToken ? { 'X-Upload-Token': uploadToken } : {})
+              },
+              body: JSON.stringify(bodyObj)
+            });
+            if (cRes.ok) {
+              ok = true;
+              break;
+            }
+            if ((cRes.status === 409 || cRes.status === 429 || cRes.status >= 500) && attempts < 4) {
+              await new Promise((r) => setTimeout(r, backoff));
+              backoff = Math.min(2000, backoff * 2);
+              continue;
+            }
+            const errBody = await cRes.json().catch(() => ({}));
+            throw new Error(errBody.error || `Commit failed (${cRes.status})`);
+          }
+        }
+      }
+
+      // Call /complete for any multi-chunk files that used the proxy fallback (or mixed direct+proxy)
+      for (const [fId, st] of fileMetaStats.entries()) {
+        if (st.chunkCount > 1 && st.proxyCount > 0) {
           let compSuccess = false;
           let compAttempts = 0;
-          let backoff = 100;
+          let backoff = 150;
           while (!compSuccess && compAttempts < 6) {
-            if (activeUploadAbort.aborted) throw new Error('Upload cancelled');
+            if (abortCtrl.aborted) throw new Error('Upload cancelled');
             compAttempts++;
             try {
-              const compRes = await fetch(getApiUrl(`/api/drop/${code}/file/${file.id}/complete`), {
+              const compRes = await fetch(getApiUrl(`/api/drop/${code}/file/${fId}/complete`), {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -3068,14 +3284,14 @@
                 break;
               }
               if (compRes.status === 409 && compAttempts < 6) {
-                await new Promise(r => setTimeout(r, backoff));
+                await new Promise((r) => setTimeout(r, backoff));
                 backoff = Math.min(2000, backoff * 2);
                 continue;
               }
               throw new Error(`Finalize failed (${compRes.status})`);
             } catch (e) {
               if (compAttempts >= 6) throw e;
-              await new Promise(r => setTimeout(r, backoff));
+              await new Promise((r) => setTimeout(r, backoff));
               backoff = Math.min(2000, backoff * 2);
             }
           }
@@ -3087,7 +3303,7 @@
       uploadStatusText.textContent = 'Upload complete!';
       setTimeout(() => { uploadProgressContainer.classList.add('hidden'); }, 800);
     } catch (err) {
-      if (activeUploadAbort && activeUploadAbort.aborted && uploadToken) {
+      if (abortCtrl.aborted && uploadToken) {
         fetch(getApiUrl(`/api/drop/${code}`), {
           method: 'DELETE',
           headers: { 'X-Upload-Token': uploadToken }
@@ -3099,9 +3315,59 @@
     }
   }
 
+  function uploadChunkToDirectUrlXHR(presignedUrl, blob, onProgress, abortCtrl) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      if (abortCtrl && abortCtrl.xhrs) abortCtrl.xhrs.add(xhr);
+      if (abortCtrl) abortCtrl.currentXhr = xhr;
+      xhr.open('PUT', presignedUrl, true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) {
+          onProgress(e.loaded);
+        }
+      };
+
+      const cleanup = () => {
+        if (abortCtrl && abortCtrl.xhrs) abortCtrl.xhrs.delete(xhr);
+      };
+
+      xhr.onload = () => {
+        cleanup();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(xhr.response);
+        } else {
+          const err = new Error(`Direct upload failed with status ${xhr.status}`);
+          if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 429) {
+            err.noRetry = true;
+          }
+          reject(err);
+        }
+      };
+
+      xhr.onabort = () => {
+        cleanup();
+        const err = new Error('Upload cancelled');
+        err.noRetry = true;
+        reject(err);
+      };
+
+      xhr.onerror = () => {
+        cleanup();
+        const err = new Error('Direct upload network/CORS error');
+        err.isCorsOrNetwork = true;
+        reject(err);
+      };
+
+      xhr.send(blob);
+    });
+  }
+
   function uploadSingleChunkXHR(code, fileId, chunkIndex, blob, uploadToken, onProgress, abortCtrl) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
+      if (abortCtrl && abortCtrl.xhrs) abortCtrl.xhrs.add(xhr);
       if (abortCtrl) abortCtrl.currentXhr = xhr;
       const url = getApiUrl(`/api/drop/${code}/file/${fileId}/chunk/${chunkIndex}`);
       xhr.open('PUT', url, true);
@@ -3122,7 +3388,12 @@
         }
       };
 
+      const cleanup = () => {
+        if (abortCtrl && abortCtrl.xhrs) abortCtrl.xhrs.delete(xhr);
+      };
+
       xhr.onload = () => {
+        cleanup();
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve(xhr.response);
         } else {
@@ -3135,11 +3406,15 @@
       };
 
       xhr.onabort = () => {
+        cleanup();
         const err = new Error('Upload cancelled');
         err.noRetry = true;
         reject(err);
       };
-      xhr.onerror = () => reject(new Error('Network error uploading chunk'));
+      xhr.onerror = () => {
+        cleanup();
+        reject(new Error('Network error uploading chunk'));
+      };
       xhr.send(blob);
     });
   }

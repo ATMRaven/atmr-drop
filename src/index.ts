@@ -8,6 +8,16 @@ import {
   uploadBufferToSanity,
   uploadStreamToSanity,
 } from './sanity';
+import {
+  buildB2ChunkKey,
+  deleteB2Objects,
+  fetchB2Object,
+  getB2Config,
+  headB2Object,
+  presignB2PutUrl,
+  uploadBufferToB2,
+  uploadStreamToB2,
+} from './b2';
 
 // Compile-time only: fails tsc if FixedLengthStream resolves to `any`. Emits no JS.
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -15,7 +25,7 @@ type AssertFalse<T extends false> = T;
 export type _FixedLengthStreamNotAny = AssertFalse<IsAny<typeof FixedLengthStream>>;
 
 // Single source of truth for backend version
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 
 // Storage thresholds & limits
 const MAX_CHUNK_SIZE = 24 * 1024 * 1024; // 24 MiB (25,165,824 bytes) server-enforced chunk ceiling
@@ -349,29 +359,35 @@ function isDropExpired(drop: DropMetadata, now = Date.now()): boolean {
   return drop.expiresAt <= now;
 }
 
-// --- AUTOMATIC EXPIRY & SANITY ASSET GARBAGE COLLECTOR ---
+// --- AUTOMATIC EXPIRY & STORAGE ASSET GARBAGE COLLECTOR (B2 + SANITY) ---
 async function purgeDropsByList(env: Env, targets: Array<{ code: string; storage_id: string }>): Promise<number> {
   if (targets.length === 0) return 0;
 
   const storageIds = targets.map((t) => t.storage_id).filter(Boolean);
   const assetIds: string[] = [];
+  const b2Keys: string[] = [];
 
   if (storageIds.length > 0) {
     const placeholders = storageIds.map(() => '?').join(',');
     const assetRows = await env.DB.prepare(
-      `SELECT sanity_asset_id FROM file_chunks WHERE storage_id IN (${placeholders}) AND sanity_asset_id IS NOT NULL`
+      `SELECT sanity_asset_id, b2_key FROM file_chunks WHERE storage_id IN (${placeholders}) AND (sanity_asset_id IS NOT NULL OR b2_key IS NOT NULL)`
     )
       .bind(...storageIds)
-      .all<{ sanity_asset_id: string }>();
+      .all<{ sanity_asset_id: string | null; b2_key: string | null }>();
 
     for (const r of assetRows.results || []) {
       if (r.sanity_asset_id) assetIds.push(r.sanity_asset_id);
+      if (r.b2_key) b2Keys.push(r.b2_key);
     }
   }
 
   let deletedAssets = 0;
-  if (assetIds.length > 0) {
-    deletedAssets = await deleteSanityAssets(env, assetIds);
+  let deletedB2 = 0;
+  if (assetIds.length > 0 || b2Keys.length > 0) {
+    [deletedAssets, deletedB2] = await Promise.all([
+      assetIds.length > 0 ? deleteSanityAssets(env, assetIds) : Promise.resolve(0),
+      b2Keys.length > 0 ? deleteB2Objects(env, b2Keys) : Promise.resolve(0),
+    ]);
   }
 
   const stmts: D1PreparedStatement[] = [];
@@ -386,10 +402,10 @@ async function purgeDropsByList(env: Env, targets: Array<{ code: string; storage
     await env.DB.batch(stmts);
   }
 
-  if (deletedAssets > 0 || targets.length > 0) {
+  if (deletedAssets > 0 || deletedB2 > 0 || targets.length > 0) {
     await recordQuotaMetrics(env, {
       rowsWritten: targets.length * 4,
-      sanityDeletes: deletedAssets,
+      sanityDeletes: deletedAssets + deletedB2,
     });
   }
 
@@ -573,6 +589,18 @@ export default {
       if (request.method === 'GET') {
         const forPeer = url.searchParams.get('for') || 'sender';
         return handleWebRTCGetSignals(code, forPeer, url, env);
+      }
+    }
+
+    // Direct B2 presign & commit routes
+    if (pathname.startsWith('/api/drop/') && request.method === 'POST') {
+      const presignMatch = pathname.match(/^\/api\/drop\/([A-Za-z0-9]{4})\/presign$/);
+      if (presignMatch) {
+        return handlePresignChunks(presignMatch[1].toUpperCase(), request, env);
+      }
+      const commitMatch = pathname.match(/^\/api\/drop\/([A-Za-z0-9]{4})\/commit-direct$/);
+      if (commitMatch) {
+        return handleCommitDirectChunks(commitMatch[1].toUpperCase(), request, env, ctx);
       }
     }
 
@@ -1176,12 +1204,14 @@ export default {
         dbOk = true;
       } catch (_) {}
       const sanityCfg = getSanityConfig(env);
+      const b2Cfg = getB2Config(env);
       return jsonResponse({
         status: dbOk ? 'ok' : 'degraded',
         app: 'atmr-drop',
         version: APP_VERSION,
         creator: 'atmr',
         d1: dbOk,
+        b2: b2Cfg.configured,
         sanity: Boolean(sanityCfg.token),
         timestamp: Date.now(),
       });
@@ -1189,6 +1219,7 @@ export default {
 
     if (pathname === '/api/system/status' || pathname === '/api/status') {
       const sanityCfg = getSanityConfig(env);
+      const b2Cfg = getB2Config(env);
       const response: SystemStatusResponse = {
         status: 'healthy',
         service: 'THE DAILY DROP API',
@@ -1197,8 +1228,11 @@ export default {
         cfColo: (request as any).cf?.colo || 'local',
         storageArchitecture: {
           metadataDatabase: 'Cloudflare D1 (SQLite Edge)',
-          binaryStorage: 'Sanity Asset CDN + D1 Inline (<128KB)',
+          binaryStorage: b2Cfg.configured
+            ? 'Backblaze B2 Direct S3 + D1 Inline (<128KB)'
+            : 'Sanity Asset CDN + D1 Inline (<128KB)',
           sanityConfigured: Boolean(sanityCfg.token),
+          b2Configured: b2Cfg.configured,
           d1Configured: Boolean(env.DB),
         },
         features: {
@@ -1253,7 +1287,7 @@ export default {
           .bind(now)
           .first<{ cnt: number }>();
         const chunksAgg = await env.DB.prepare(
-          'SELECT COUNT(*) as cnt, COALESCE(SUM(size), 0) as totalBytes FROM file_chunks WHERE expires_at > ? AND sanity_asset_id IS NOT NULL'
+          'SELECT COUNT(*) as cnt, COALESCE(SUM(size), 0) as totalBytes FROM file_chunks WHERE expires_at > ? AND (b2_key IS NOT NULL OR sanity_asset_id IS NOT NULL)'
         )
           .bind(now)
           .first<{ cnt: number; totalBytes: number }>();
@@ -1274,7 +1308,7 @@ export default {
       return jsonResponse(
         {
           status: 'active',
-          engine: 'Cloudflare D1 + Sanity CDN',
+          engine: getB2Config(env).configured ? 'Cloudflare D1 + Backblaze B2 Direct S3' : 'Cloudflare D1 + Sanity CDN',
           shieldMode,
           quota: {
             dailyWrites: {
@@ -1429,6 +1463,7 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
 
     const storageId = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
     const { token: uploadToken, hash: uploadTokenHash } = await issueUploadToken();
+    const b2Cfg = getB2Config(env);
 
     const fileEntries: FileEntry[] = [];
     const dbStmts: D1PreparedStatement[] = [];
@@ -1442,7 +1477,7 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
       const safeName = sanitizeName(f.name);
       const safePath = sanitizePath(f.path);
       const safeType = f.type || 'application/octet-stream';
-      let storageBackend: 'd1-inline' | 'sanity-cdn' = 'sanity-cdn';
+      let storageBackend: 'd1-inline' | 'sanity-cdn' | 'b2-direct' = b2Cfg.configured ? 'b2-direct' : 'sanity-cdn';
 
       const rawBase64 = f.inlineDataBase64 ?? f.dataBase64;
       if (rawBase64 !== undefined) {
@@ -1461,9 +1496,21 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
           const normalizedB64 = fileBytes.byteLength === 0 ? '' : uint8ArrayToBase64(fileBytes);
           dbStmts.push(
             env.DB.prepare(
-              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, inline_b64, expires_at, created_at)
-               VALUES (?, ?, 0, ?, ?, ?, ?)`
+              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, inline_b64, storage_provider, expires_at, created_at)
+               VALUES (?, ?, 0, ?, ?, 'd1', ?, ?)`
             ).bind(storageId, fileId, fileBytes.byteLength, normalizedB64, expiresAt, now)
+          );
+        } else if (b2Cfg.configured) {
+          storageBackend = 'b2-direct';
+          const b2Key = buildB2ChunkKey(storageId, fileId, 0);
+          const uploaded = await uploadBufferToB2(env, fileBytes, b2Key);
+          sanityUploads++;
+          sanityBytes += uploaded.size;
+          dbStmts.push(
+            env.DB.prepare(
+              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, storage_provider, b2_key, expires_at, created_at)
+               VALUES (?, ?, 0, ?, 'b2', ?, ?, ?)`
+            ).bind(storageId, fileId, uploaded.size, b2Key, expiresAt, now)
           );
         } else {
           storageBackend = 'sanity-cdn';
@@ -1472,8 +1519,8 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
           sanityBytes += asset.size;
           dbStmts.push(
             env.DB.prepare(
-              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, expires_at, created_at)
-               VALUES (?, ?, 0, ?, ?, ?, ?, ?)`
+              `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, storage_provider, expires_at, created_at)
+               VALUES (?, ?, 0, ?, ?, ?, 'sanity', ?, ?)`
             ).bind(storageId, fileId, asset.size, asset.assetId, asset.url, expiresAt, now)
           );
         }
@@ -1529,6 +1576,38 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
       })
     );
 
+    // Pre-issue S3 presigned PUT URLs for direct browser-to-B2 uploads (in-memory, zero network calls)
+    let directUpload: {
+      provider: 'b2';
+      urls?: Record<string, string[]>;
+      presignEndpoint: string;
+      commitEndpoint: string;
+    } | undefined;
+
+    if (b2Cfg.configured) {
+      const pendingFiles = fileEntries.filter((fe) => fe.storageBackend === 'b2-direct' && (fe.chunkCount || 0) > 0);
+      const totalPendingChunks = pendingFiles.reduce((acc, fe) => acc + (fe.chunkCount || 0), 0);
+      if (totalPendingChunks > 0) {
+        directUpload = {
+          provider: 'b2',
+          presignEndpoint: `/api/drop/${code}/presign`,
+          commitEndpoint: `/api/drop/${code}/commit-direct`,
+        };
+        if (totalPendingChunks <= 200) {
+          const urlsByFile: Record<string, string[]> = {};
+          for (const fe of pendingFiles) {
+            const count = fe.chunkCount || 1;
+            const urls: string[] = [];
+            for (let c = 0; c < count; c++) {
+              urls.push(await presignB2PutUrl(env, buildB2ChunkKey(storageId, fe.id, c), 900));
+            }
+            urlsByFile[fe.id] = urls;
+          }
+          directUpload.urls = urlsByFile;
+        }
+      }
+    }
+
     const host = request.headers.get('host') || 'drop.atmr.workers.dev';
     const protocol = host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : 'https';
     const directUrl = `${protocol}://${host}/${code}`;
@@ -1550,6 +1629,7 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
         fileCount: fileEntries.length,
         text: body.text,
         files: fileEntries,
+        ...(directUpload ? { directUpload } : {}),
       },
       200,
       { ETag: etag }
@@ -1563,7 +1643,317 @@ async function handleCreateDrop(request: Request, env: Env, ctx: ExecutionContex
   }
 }
 
-// Handler: Upload Binary Chunk -> Streaming directly to Sanity CDN
+// Handler: Issue Presigned Backblaze B2 PUT URLs on demand (for drops > 200 chunks or expired URLs)
+async function handlePresignChunks(
+  code: string,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  try {
+    const b2Cfg = getB2Config(env);
+    if (!b2Cfg.configured) {
+      return jsonResponse({ error: 'Direct B2 uploads are not configured' }, 503);
+    }
+    if (!/^[A-Z0-9]{4}$/.test(code)) {
+      return jsonResponse({ error: 'Invalid drop code format' }, 400);
+    }
+
+    let body: { chunks?: Array<{ fileId: string; chunkIndex: number }> };
+    try {
+      body = await request.json();
+    } catch (_) {
+      return jsonResponse({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const chunks = Array.isArray(body.chunks) ? body.chunks : [];
+    if (chunks.length === 0 || chunks.length > 100) {
+      return jsonResponse({ error: 'Must request between 1 and 100 chunks per call' }, 400);
+    }
+
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    }
+    const drop = rowToDrop(row);
+
+    if (!(await verifyUploadToken(request, drop))) {
+      return jsonResponse({ error: 'Invalid or missing upload token' }, 403);
+    }
+    if (!STORAGE_ID_RE.test(drop.storageId)) {
+      throw new MissingStorageIdError(code);
+    }
+
+    const now = Date.now();
+    if (!Number.isFinite(drop.expiresAt) || drop.expiresAt <= now) {
+      return jsonResponse({ error: 'Drop has expired' }, 404);
+    }
+
+    const fileMap = new Map(drop.files.map((f) => [f.id, f]));
+    const urls: Record<string, string> = {};
+
+    for (const item of chunks) {
+      const fileId = typeof item?.fileId === 'string' ? item.fileId.trim() : '';
+      const chunkIndex = item?.chunkIndex;
+      if (!FILE_ID_RE.test(fileId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+        return jsonResponse({ error: 'Invalid chunk reference' }, 400);
+      }
+      const fMeta = fileMap.get(fileId);
+      if (!fMeta) {
+        return jsonResponse({ error: `File ID ${fileId} not found in drop manifest` }, 404);
+      }
+      const declaredChunks = fMeta.chunkCount || 1;
+      if (chunkIndex >= declaredChunks) {
+        return jsonResponse({ error: `Chunk index ${chunkIndex} exceeds declared chunk count ${declaredChunks}` }, 400);
+      }
+      const key = buildB2ChunkKey(drop.storageId, fileId, chunkIndex);
+      urls[`${fileId}:${chunkIndex}`] = await presignB2PutUrl(env, key, 900);
+    }
+
+    return jsonResponse({ success: true, urls });
+  } catch (err: any) {
+    console.error('handlePresignChunks error:', err);
+    return jsonResponse({ error: 'Failed to presign chunks' }, 500);
+  }
+}
+
+// Handler: Verify & Commit Directly Uploaded B2 Chunks into D1 (batched HEAD checks <= 25 chunks/call)
+async function handleCommitDirectChunks(
+  code: string,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext
+): Promise<Response> {
+  try {
+    const b2Cfg = getB2Config(env);
+    if (!b2Cfg.configured) {
+      return jsonResponse({ error: 'Direct B2 uploads are not configured' }, 503);
+    }
+    if (!/^[A-Z0-9]{4}$/.test(code)) {
+      return jsonResponse({ error: 'Invalid drop code format' }, 400);
+    }
+
+    const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
+    if (isDropRateLimited(`chunk:${clientIp}`, 300)) {
+      return jsonResponse({ error: 'Rate limit exceeded. Please wait a minute.' }, 429);
+    }
+
+    let body: { chunks?: Array<{ fileId: string; chunkIndex: number }>; finalizeFiles?: string[] };
+    try {
+      body = await request.json();
+    } catch (_) {
+      return jsonResponse({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const chunks = Array.isArray(body.chunks) ? body.chunks : [];
+    const finalizeFiles = Array.isArray(body.finalizeFiles)
+      ? Array.from(new Set(body.finalizeFiles.filter((id) => typeof id === 'string' && FILE_ID_RE.test(id))))
+      : [];
+
+    if (chunks.length === 0 && finalizeFiles.length === 0) {
+      return jsonResponse({ error: 'No chunks or files specified' }, 400);
+    }
+    if (chunks.length > 25) {
+      return jsonResponse({ error: 'Maximum 25 chunks per commit-direct request' }, 400);
+    }
+
+    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    if (!row) {
+      return jsonResponse({ error: 'Drop not found or expired' }, 404);
+    }
+    const drop = rowToDrop(row);
+
+    if (!(await verifyUploadToken(request, drop))) {
+      return jsonResponse({ error: 'Invalid or missing upload token' }, 403);
+    }
+    if (!STORAGE_ID_RE.test(drop.storageId)) {
+      throw new MissingStorageIdError(code);
+    }
+
+    const now = Date.now();
+    if (!Number.isFinite(drop.expiresAt) || drop.expiresAt <= now) {
+      return jsonResponse({ error: 'Drop has expired' }, 404);
+    }
+
+    const fileMap = new Map(drop.files.map((f) => [f.id, f]));
+
+    // Validate chunk references against manifest
+    const validated: Array<{ fileId: string; chunkIndex: number; b2Key: string; expectedChunkSize: number; declaredChunks: number }> = [];
+    const multiChunkFileIds = new Set<string>();
+    for (const item of chunks) {
+      const fileId = typeof item?.fileId === 'string' ? item.fileId.trim() : '';
+      const chunkIndex = item?.chunkIndex;
+      if (!FILE_ID_RE.test(fileId) || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+        return jsonResponse({ error: 'Invalid chunk reference' }, 400);
+      }
+      const fMeta = fileMap.get(fileId);
+      if (!fMeta) {
+        return jsonResponse({ error: `File ID ${fileId} not found in drop manifest` }, 404);
+      }
+      const declaredChunks = fMeta.chunkCount || 1;
+      if (chunkIndex >= declaredChunks) {
+        return jsonResponse({ error: `Chunk index ${chunkIndex} exceeds declared chunk count ${declaredChunks}` }, 400);
+      }
+      const expectedChunkSize = fMeta.chunkSize || MAX_CHUNK_SIZE;
+      if (!Number.isSafeInteger(expectedChunkSize) || expectedChunkSize <= 0 || expectedChunkSize > MAX_CHUNK_SIZE) {
+        return jsonResponse({ error: `Invalid declared chunk size: must be 1..${MAX_CHUNK_SIZE} bytes` }, 400);
+      }
+      if (declaredChunks > 1) multiChunkFileIds.add(fileId);
+      validated.push({
+        fileId,
+        chunkIndex,
+        b2Key: buildB2ChunkKey(drop.storageId, fileId, chunkIndex),
+        expectedChunkSize,
+        declaredChunks,
+      });
+    }
+
+    // Ensure no referenced multi-chunk file is already finalized
+    if (multiChunkFileIds.size > 0) {
+      const ids = Array.from(multiChunkFileIds);
+      const placeholders = ids.map(() => '?').join(',');
+      const finRows = await env.DB.prepare(
+        `SELECT file_id FROM file_meta WHERE storage_id = ? AND file_id IN (${placeholders}) AND finalized = 1`
+      )
+        .bind(drop.storageId, ...ids)
+        .all<{ file_id: string }>();
+      if ((finRows.results || []).length > 0) {
+        return jsonResponse({ error: 'File already finalized; chunks are immutable' }, 409);
+      }
+    }
+
+    // Verify all chunks in parallel via HEAD against Backblaze B2
+    const headResults = await Promise.all(
+      validated.map(async (v) => ({ v, head: await headB2Object(env, v.b2Key) }))
+    );
+
+    const missing: Array<{ fileId: string; chunkIndex: number }> = [];
+    const badKeys: string[] = [];
+    let oversizedErr: string | null = null;
+    let mismatchErr: string | null = null;
+
+    for (const { v, head } of headResults) {
+      if (!head.exists) {
+        missing.push({ fileId: v.fileId, chunkIndex: v.chunkIndex });
+        continue;
+      }
+      const isFinalChunk = v.chunkIndex === v.declaredChunks - 1;
+      if (head.size > v.expectedChunkSize) {
+        badKeys.push(v.b2Key);
+        oversizedErr = `Chunk ${v.fileId}:${v.chunkIndex} exceeds declared size of ${v.expectedChunkSize} bytes`;
+      } else if (head.size === 0 || (!isFinalChunk && head.size !== v.expectedChunkSize)) {
+        badKeys.push(v.b2Key);
+        mismatchErr = `Chunk ${v.fileId}:${v.chunkIndex} size mismatch: expected ${isFinalChunk ? `1..${v.expectedChunkSize}` : v.expectedChunkSize}, got ${head.size}`;
+      }
+    }
+
+    if (badKeys.length > 0) {
+      ctx.waitUntil(deleteB2Objects(env, badKeys));
+      if (oversizedErr) return jsonResponse({ error: oversizedErr }, 413);
+      return jsonResponse({ error: mismatchErr || 'Chunk size validation failed' }, 400);
+    }
+
+    if (missing.length > 0) {
+      return jsonResponse({ error: 'One or more chunks missing from B2', missing, retryable: true }, 409);
+    }
+
+    // Upsert all verified chunks in one D1 batch
+    let totalBytesCommitted = 0;
+    if (headResults.length > 0) {
+      const stmts = headResults.map(({ v, head }) => {
+        totalBytesCommitted += head.size;
+        return env.DB.prepare(
+          `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, storage_provider, b2_key, expires_at, created_at)
+           VALUES (?, ?, ?, ?, NULL, NULL, 'b2', ?, ?, ?)
+           ON CONFLICT(storage_id, file_id, chunk_index) DO UPDATE SET
+             size = excluded.size,
+             sanity_asset_id = NULL,
+             sanity_url = NULL,
+             storage_provider = 'b2',
+             b2_key = excluded.b2_key,
+             expires_at = excluded.expires_at`
+        ).bind(drop.storageId, v.fileId, v.chunkIndex, head.size, v.b2Key, drop.expiresAt, now);
+      });
+      await env.DB.batch(stmts);
+    }
+
+    // Optionally finalize multi-chunk files in the same round-trip
+    const finalized: string[] = [];
+    if (finalizeFiles.length > 0) {
+      const finStmts: D1PreparedStatement[] = [];
+      for (const fId of finalizeFiles) {
+        const fMeta = fileMap.get(fId);
+        if (!fMeta) continue;
+        const declaredChunks = fMeta.chunkCount || 1;
+        if (declaredChunks <= 1) continue;
+        const chunkSize = fMeta.chunkSize || MAX_CHUNK_SIZE;
+        const chunkRows = await env.DB.prepare(
+          'SELECT chunk_index, size FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
+        )
+          .bind(drop.storageId, fId)
+          .all<{ chunk_index: number; size: number }>();
+
+        const lengths = new Map<number, number>();
+        for (const c of chunkRows.results || []) lengths.set(c.chunk_index, c.size);
+
+        let allValid = true;
+        for (let i = 0; i < declaredChunks; i++) {
+          const len = lengths.get(i);
+          if (len === undefined || (i < declaredChunks - 1 ? len !== chunkSize : len < 1 || len > chunkSize)) {
+            allValid = false;
+            break;
+          }
+        }
+        if (!allValid) {
+          return jsonResponse(
+            { error: `Cannot finalize ${fId}: upload incomplete`, retryable: true, committedCount: headResults.length },
+            409
+          );
+        }
+        const tailLen = lengths.get(declaredChunks - 1) as number;
+        const totalSize = (declaredChunks - 1) * chunkSize + tailLen;
+        finStmts.push(
+          env.DB.prepare(
+            `INSERT INTO file_meta (storage_id, file_id, total_size, chunk_size, chunk_count, finalized)
+             VALUES (?, ?, ?, ?, ?, 1)
+             ON CONFLICT(storage_id, file_id) DO UPDATE SET
+               total_size = excluded.total_size,
+               chunk_size = excluded.chunk_size,
+               chunk_count = excluded.chunk_count,
+               finalized = 1`
+          ).bind(drop.storageId, fId, totalSize, chunkSize, declaredChunks)
+        );
+        finalized.push(fId);
+      }
+      if (finStmts.length > 0) {
+        await env.DB.batch(finStmts);
+      }
+    }
+
+    ctx.waitUntil(
+      recordQuotaMetrics(env, {
+        rowsWritten: headResults.length + finalized.length,
+        sanityUploads: headResults.length,
+        sanityBytesStored: totalBytesCommitted,
+      })
+    );
+
+    return jsonResponse({
+      success: true,
+      code,
+      committedCount: headResults.length,
+      finalized,
+      storage: 'b2-direct',
+    });
+  } catch (err: any) {
+    if (err instanceof MissingStorageIdError) {
+      return jsonResponse({ error: 'Drop uses a retired storage format; re-upload required' }, 410);
+    }
+    console.error('handleCommitDirectChunks error:', err);
+    return jsonResponse({ error: 'Failed to commit direct chunks' }, 500);
+  }
+}
+
+// Handler: Upload Binary Chunk (Legacy/Fallback Proxy -> B2 or Sanity CDN)
 async function handleUploadChunk(
   code: string,
   fileId: string,
@@ -1587,7 +1977,7 @@ async function handleUploadChunk(
     }
 
     const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown';
-    if (isDropRateLimited(`chunk:${clientIp}`, 120)) {
+    if (isDropRateLimited(`chunk:${clientIp}`, 300)) {
       return jsonResponse({ error: 'Rate limit exceeded. Please wait a minute.' }, 429);
     }
 
@@ -1646,6 +2036,65 @@ async function handleUploadChunk(
 
     const isFinalChunk = chunkIndex === declaredChunks - 1;
     const exactBytes = !isFinalChunk ? expectedChunkSize : undefined;
+    const b2Cfg = getB2Config(env);
+
+    if (b2Cfg.configured) {
+      const b2Key = buildB2ChunkKey(drop.storageId, fileId, chunkIndex);
+      const uploaded = await uploadStreamToB2(env, request.body, b2Key, expectedChunkSize, exactBytes);
+
+      if (declaredChunks > 1) {
+        const recheckMeta = await env.DB.prepare(
+          'SELECT finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
+        )
+          .bind(drop.storageId, fileId)
+          .first<{ finalized: number }>();
+        if (recheckMeta?.finalized === 1) {
+          ctx.waitUntil(deleteB2Objects(env, [b2Key]));
+          return jsonResponse({ error: 'File already finalized; chunks are immutable' }, 409);
+        }
+      }
+
+      const prevChunk = await env.DB.prepare(
+        'SELECT sanity_asset_id FROM file_chunks WHERE storage_id = ? AND file_id = ? AND chunk_index = ?'
+      )
+        .bind(drop.storageId, fileId, chunkIndex)
+        .first<{ sanity_asset_id: string | null }>();
+
+      await env.DB.prepare(
+        `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, storage_provider, b2_key, expires_at, created_at)
+         VALUES (?, ?, ?, ?, NULL, NULL, 'b2', ?, ?, ?)
+         ON CONFLICT(storage_id, file_id, chunk_index) DO UPDATE SET
+           size = excluded.size,
+           sanity_asset_id = NULL,
+           sanity_url = NULL,
+           storage_provider = 'b2',
+           b2_key = excluded.b2_key,
+           expires_at = excluded.expires_at`
+      )
+        .bind(drop.storageId, fileId, chunkIndex, uploaded.size, b2Key, drop.expiresAt, now)
+        .run();
+
+      if (prevChunk?.sanity_asset_id) {
+        ctx.waitUntil(deleteSanityAssets(env, [prevChunk.sanity_asset_id]));
+      }
+
+      ctx.waitUntil(
+        recordQuotaMetrics(env, {
+          rowsWritten: 1,
+          sanityUploads: 1,
+          sanityBytesStored: uploaded.size,
+        })
+      );
+
+      return jsonResponse({
+        success: true,
+        code,
+        fileId,
+        chunkIndex,
+        bytes: uploaded.size,
+        storage: 'b2-direct',
+      });
+    }
 
     const asset = await uploadStreamToSanity(
       env,
@@ -1676,12 +2125,14 @@ async function handleUploadChunk(
       .first<{ sanity_asset_id: string | null }>();
 
     await env.DB.prepare(
-      `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO file_chunks (storage_id, file_id, chunk_index, size, sanity_asset_id, sanity_url, storage_provider, b2_key, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'sanity', NULL, ?, ?)
        ON CONFLICT(storage_id, file_id, chunk_index) DO UPDATE SET
          size = excluded.size,
          sanity_asset_id = excluded.sanity_asset_id,
          sanity_url = excluded.sanity_url,
+         storage_provider = 'sanity',
+         b2_key = NULL,
          expires_at = excluded.expires_at`
     )
       .bind(drop.storageId, fileId, chunkIndex, asset.size, asset.assetId, asset.url, drop.expiresAt, now)
@@ -1962,7 +2413,24 @@ async function handleGetDrop(
   }
 }
 
-// Handler: Stream File (D1 Inline or Sanity CDN Single/Multi-Chunk with RFC 9110 Range & Backpressure)
+// Helper: fetch a chunk from either Backblaze B2 (SigV4 signed GET) or legacy Sanity CDN
+async function fetchChunkUpstream(
+  env: Env,
+  chunk: { b2_key?: string | null; sanity_url?: string | null },
+  rangeHeader?: string
+): Promise<Response> {
+  if (chunk.b2_key) {
+    return fetchB2Object(env, chunk.b2_key, rangeHeader);
+  }
+  if (chunk.sanity_url) {
+    return rangeHeader
+      ? fetch(chunk.sanity_url, { headers: { Range: rangeHeader } })
+      : fetch(chunk.sanity_url);
+  }
+  throw new Error('Chunk has neither b2_key nor sanity_url');
+}
+
+// Handler: Stream File (D1 Inline, Backblaze B2 Direct S3, or legacy Sanity CDN with RFC 9110 Range & Backpressure)
 async function handleGetFile(
   code: string,
   fileId: string,
@@ -1983,6 +2451,7 @@ async function handleGetFile(
       `SELECT d.*,
               fc.size AS c0_size,
               fc.sanity_url AS c0_sanity_url,
+              fc.b2_key AS c0_b2_key,
               fc.inline_b64 AS c0_inline_b64
        FROM drops d
        LEFT JOIN file_chunks fc
@@ -1990,7 +2459,7 @@ async function handleGetFile(
        WHERE d.code = ?`
     )
       .bind(fileId, code)
-      .first<DropRow & { c0_size: number | null; c0_sanity_url: string | null; c0_inline_b64: string | null }>();
+      .first<DropRow & { c0_size: number | null; c0_sanity_url: string | null; c0_b2_key: string | null; c0_inline_b64: string | null }>();
     if (!row) {
       return jsonResponse({ error: 'Drop not found or expired' }, 404);
     }
@@ -2047,7 +2516,7 @@ async function handleGetFile(
           'SELECT total_size, chunk_size, chunk_count, finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
         ).bind(drop.storageId, fileId),
         env.DB.prepare(
-          'SELECT chunk_index, size, sanity_url FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
+          'SELECT chunk_index, size, sanity_url, b2_key FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
         ).bind(drop.storageId, fileId),
       ]);
 
@@ -2078,15 +2547,17 @@ async function handleGetFile(
         return jsonResponse({ error: 'Metadata internally inconsistent' }, 500);
       }
 
-      const chunkList = chunkListBatch as { results?: Array<{ chunk_index: number; size: number; sanity_url: string | null }> };
+      const chunkList = chunkListBatch as { results?: Array<{ chunk_index: number; size: number; sanity_url: string | null; b2_key: string | null }> };
 
-      const chunkMap = new Map<number, { size: number; sanity_url: string | null }>();
+      const chunkMap = new Map<number, { size: number; sanity_url: string | null; b2_key: string | null }>();
+      let hasB2Chunk = false;
       for (const c of chunkList.results || []) {
-        chunkMap.set(c.chunk_index, { size: c.size, sanity_url: c.sanity_url });
+        if (c.b2_key) hasB2Chunk = true;
+        chunkMap.set(c.chunk_index, { size: c.size, sanity_url: c.sanity_url, b2_key: c.b2_key });
       }
 
       const tailRow = chunkMap.get(lastDeclaredChunk);
-      if (!tailRow || !tailRow.sanity_url || tailRow.size === 0) {
+      if (!tailRow || (!tailRow.b2_key && !tailRow.sanity_url) || tailRow.size === 0) {
         return jsonResponse({ error: `Final chunk ${lastDeclaredChunk} missing or expired` }, 404);
       }
       if (tailRow.size !== expectedTailLen) {
@@ -2121,7 +2592,7 @@ async function handleGetFile(
 
       const firstRow = chunkMap.get(firstChunk);
       const expectedFirstLen = firstChunk < lastDeclaredChunk ? chunkSize : expectedTailLen;
-      if (!firstRow || !firstRow.sanity_url || firstRow.size === 0) {
+      if (!firstRow || (!firstRow.b2_key && !firstRow.sanity_url) || firstRow.size === 0) {
         return jsonResponse({ error: `Initial chunk ${firstChunk} missing or expired` }, 404);
       }
       if (firstRow.size !== expectedFirstLen) {
@@ -2131,14 +2602,12 @@ async function handleGetFile(
         );
       }
 
-      // Pre-flight verify initial chunk availability on Sanity CDN before committing headers
+      // Pre-flight verify initial chunk availability before committing headers
       const firstSegStart = Math.max(rangeStart, firstChunk * chunkSize) - firstChunk * chunkSize;
       const firstSegEnd = Math.min(rangeEnd, firstChunk * chunkSize + expectedFirstLen - 1) - firstChunk * chunkSize;
-      const firstFetch = await fetch(firstRow.sanity_url, {
-        headers: { Range: `bytes=${firstSegStart}-${firstSegEnd}` },
-      });
+      const firstFetch = await fetchChunkUpstream(env, firstRow, `bytes=${firstSegStart}-${firstSegEnd}`);
       if ((!firstFetch.ok && firstFetch.status !== 206) || !firstFetch.body) {
-        return jsonResponse({ error: `Initial chunk ${firstChunk} unavailable on CDN` }, 404);
+        return jsonResponse({ error: `Initial chunk ${firstChunk} unavailable on storage backend` }, 404);
       }
 
       // Stream multi-chunk files chunk-by-chunk using zero-buffering ReadableStream readers
@@ -2168,7 +2637,7 @@ async function handleGetFile(
                   const idx = nextChunkIdx++;
                   const cMeta = chunkMap.get(idx);
                   const expectedLen = idx < lastDeclaredChunk ? chunkSize : expectedTailLen;
-                  if (!cMeta || !cMeta.sanity_url) {
+                  if (!cMeta || (!cMeta.b2_key && !cMeta.sanity_url)) {
                     safeError(controller, new Error(`Missing chunk ${idx} for file ${fileId}`));
                     return;
                   }
@@ -2186,9 +2655,7 @@ async function handleGetFile(
                     res = prefetchedFirst;
                     prefetchedFirst = null;
                   } else {
-                    res = await fetch(cMeta.sanity_url, {
-                      headers: { Range: `bytes=${segLocalStart}-${segLocalEnd}` },
-                    });
+                    res = await fetchChunkUpstream(env, cMeta, `bytes=${segLocalStart}-${segLocalEnd}`);
                   }
 
                   if (cancelled) {
@@ -2273,7 +2740,7 @@ async function handleGetFile(
         'Accept-Ranges': 'bytes',
         ETag: fileEtag,
         'Cache-Control': 'private, no-store',
-        'X-Source': 'Sanity-CDN-Stream',
+        'X-Source': hasB2Chunk ? 'Backblaze-B2-Stream' : 'Sanity-CDN-Stream',
         ...corsHeaders,
         ...securityHeaders,
       };
@@ -2295,12 +2762,13 @@ async function handleGetFile(
     }
 
     // 2. Single chunk (chunk_index = 0): already fetched via LEFT JOIN with drop
-    if (row.c0_size === null && row.c0_sanity_url === null && row.c0_inline_b64 === null) {
+    if (row.c0_size === null && row.c0_sanity_url === null && row.c0_b2_key === null && row.c0_inline_b64 === null) {
       return jsonResponse({ error: 'File not found or expired' }, 404);
     }
     const chunk0Row = {
       size: row.c0_size ?? 0,
       sanity_url: row.c0_sanity_url,
+      b2_key: row.c0_b2_key,
       inline_b64: row.c0_inline_b64,
     };
 
@@ -2356,11 +2824,12 @@ async function handleGetFile(
       });
     }
 
-    // 2B. Sanity CDN Single Asset
-    if (!chunk0Row.sanity_url) {
-      return jsonResponse({ error: 'File asset URL missing' }, 404);
+    // 2B. Backblaze B2 or legacy Sanity CDN Single Asset
+    if (!chunk0Row.b2_key && !chunk0Row.sanity_url) {
+      return jsonResponse({ error: 'File asset location missing' }, 404);
     }
 
+    const singleSourceHeader = chunk0Row.b2_key ? 'Backblaze-B2-Stream' : 'Sanity-CDN-Stream';
     const totalSize = chunk0Row.size;
     if (rangeHeader) {
       const range = parseRangeHeader(rangeHeader, totalSize);
@@ -2375,11 +2844,9 @@ async function handleGetFile(
           },
         });
       }
-      const cdnRes = await fetch(chunk0Row.sanity_url, {
-        headers: { Range: `bytes=${range.start}-${range.end}` },
-      });
+      const cdnRes = await fetchChunkUpstream(env, chunk0Row, `bytes=${range.start}-${range.end}`);
       if ((!cdnRes.ok && cdnRes.status !== 206) || !cdnRes.body) {
-        return jsonResponse({ error: 'Upstream file missing from Sanity CDN' }, 404);
+        return jsonResponse({ error: 'Upstream file missing from storage backend' }, 404);
       }
       const expectedLen = range.end - range.start + 1;
       const { readable, writable } = new FixedLengthStream(expectedLen);
@@ -2421,16 +2888,16 @@ async function handleGetFile(
           'Accept-Ranges': 'bytes',
           ETag: fileEtag,
           'Cache-Control': 'private, no-store',
-          'X-Source': 'Sanity-CDN-Stream',
+          'X-Source': singleSourceHeader,
           ...corsHeaders,
           ...securityHeaders,
         },
       });
     }
 
-    const cdnRes = await fetch(chunk0Row.sanity_url);
+    const cdnRes = await fetchChunkUpstream(env, chunk0Row);
     if (!cdnRes.ok || !cdnRes.body) {
-      return jsonResponse({ error: 'Upstream file missing from Sanity CDN' }, 404);
+      return jsonResponse({ error: 'Upstream file missing from storage backend' }, 404);
     }
 
     const { readable, writable } = new FixedLengthStream(totalSize);
@@ -2444,7 +2911,7 @@ async function handleGetFile(
         'Accept-Ranges': 'bytes',
         ETag: fileEtag,
         'Cache-Control': 'private, no-store',
-        'X-Source': 'Sanity-CDN-Stream',
+        'X-Source': singleSourceHeader,
         ...corsHeaders,
         ...securityHeaders,
       },

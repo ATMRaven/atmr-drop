@@ -10,6 +10,9 @@ binding = "ASSETS"
 [vars]
 SANITY_PROJECT_ID = "euj2nlmm"
 SANITY_DATASET = "atmr-drop"
+B2_ENDPOINT = "https://s3.eu-central-003.backblazeb2.com"
+B2_REGION = "eu-central-003"
+B2_BUCKET = "atmr-drop-files"
 
 [[d1_databases]]
 binding = "DB"

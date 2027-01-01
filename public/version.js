@@ -1,11 +1,22 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.6.0';
+window.APP_VERSION = '2.7.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.6.0',
+    version: '2.7.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Turbo B2 Uploads',
+    highlights: [
+      'Direct Backblaze B2 Presigned Uploads: Browsers now stream binary chunks directly to EU-Central object storage over parallel SigV4 presigned PUT URLs, eliminating the Worker proxy bottleneck and 99% stall',
+      '4x Concurrent Worker Pool & Adaptive Chunking: Multi-file drops and files over 8 MB split cleanly across 4 parallel upload streams with automatic proxy fallback',
+      'Instant Upload Start: Skips wasteful client-side whole-file gzip compression on PDFs, Office docs, binaries, and files larger than 2 MB'
+    ]
+  },
+  {
+    version: '2.6.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Direct Link QR',
     highlights: [
       'Direct Link QR Mode: When sending only a single URL (no files and no extra text), enable Direct Link QR so scanning the QR code opens that destination directly instead of the Drop UI',
