@@ -192,7 +192,8 @@
     </aside>
 
     <!-- Segmented Pill Switcher -->
-    <nav class="tab-control" role="tablist" aria-label="Transfer mode">
+    <nav class="tab-control" data-active-tab="send" role="tablist" aria-label="Transfer mode">
+      <span class="tab-indicator" aria-hidden="true"></span>
       <button type="button" id="tab-send" class="tab-btn active" role="tab" aria-selected="true" aria-controls="view-send">
         <svg class="tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
         <span>Send</span>
@@ -205,6 +206,7 @@
 
     <!-- Main Elevated Surface -->
     <main class="app-card">
+      <div id="card-loading-bar" class="card-loading-bar" aria-hidden="true"></div>
 
       <!-- ================= VIEW 1: SEND ================= -->
       <section id="view-send" class="view-panel active" role="tabpanel" aria-labelledby="tab-send">
@@ -232,7 +234,7 @@
           <textarea id="input-text" class="composer-textarea" placeholder="Paste text, links, code, or a note..." rows="3"></textarea>
           <div class="composer-footer">
             <div class="composer-footer-left">
-              <span id="composer-hint" class="composer-hint">Paste links, notes, or files</span>
+              <span id="composer-hint" class="composer-hint">Text, link, or code</span>
               <div id="live-input-bar" class="live-input-bar hidden">
                 <span class="live-tag-badge" id="live-tag-badge">Link</span>
                 <span class="live-tag-desc" id="live-tag-desc"></span>
@@ -396,6 +398,7 @@
         <!-- Primary Action -->
         <div class="action-footer">
           <button type="button" id="btn-send-drop" class="btn-primary full-width">
+            <span class="btn-spinner hidden" aria-hidden="true"></span>
             <span class="btn-text">Create Drop</span>
             <kbd class="btn-kbd" aria-hidden="true">⌘↵</kbd>
           </button>
@@ -440,6 +443,7 @@
 
         <div class="action-footer">
           <button type="button" id="btn-fetch-drop" class="btn-primary full-width">
+            <span class="btn-spinner hidden" aria-hidden="true"></span>
             <span class="btn-text">Retrieve Drop</span>
           </button>
         </div>
@@ -466,6 +470,7 @@
         </div>
 
         <button type="button" class="pin-hero-card" id="btn-copy-pin" title="Click to copy code">
+          <span class="pin-hero-ripple" aria-hidden="true"></span>
           <span class="pin-label">Drop Code</span>
           <span id="share-pin-code" class="pin-hero-digits">----</span>
           <span class="pin-hint" id="pin-copy-hint">Tap to copy</span>
@@ -558,14 +563,25 @@
 
         <div class="vault-header">
           <div class="vault-status">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <svg class="vault-check-svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="vault-check-ring" d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline class="vault-check-tick" points="22 4 12 14.01 9 11.01"></polyline></svg>
             <span id="vault-status-text">Ready</span>
           </div>
           <span id="receive-expiry-text" class="time-badge">14:59</span>
         </div>
 
         <div id="vault-loading-skeleton" class="vault-loading-skeleton hidden" aria-busy="true" aria-label="Loading drop">
-          <div class="skeleton-line skeleton-title"></div>
+          <div class="vault-loader-badge">
+            <div class="vault-loader-icon-wrap" aria-hidden="true">
+              <span class="vault-loader-ring"></span>
+              <span class="vault-loader-droplet">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+              </span>
+            </div>
+            <div class="vault-loader-copy">
+              <span class="vault-loader-title">Retrieving your drop...</span>
+              <span id="vault-loader-pin" class="vault-loader-pin">----</span>
+            </div>
+          </div>
           <div class="skeleton-bar"></div>
           <div class="skeleton-grid">
             <div class="skeleton-card"></div>

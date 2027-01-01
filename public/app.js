@@ -835,7 +835,52 @@
   const btnAudioAttach = document.getElementById('btn-audio-attach');
 
   // --- INITIALIZATION ---
+  function triggerShake(el) {
+    if (!el) return;
+    el.classList.remove('anim-shake');
+    void el.offsetWidth;
+    el.classList.add('anim-shake');
+    clearTimeout(el._shakeTimer);
+    el._shakeTimer = setTimeout(() => el.classList.remove('anim-shake'), 380);
+  }
+
+  function setCardBusy(busy) {
+    const card = document.querySelector('.app-card');
+    if (card) card.classList.toggle('is-busy', Boolean(busy));
+  }
+
+  function setButtonLoading(btn, loading, label) {
+    if (!btn) return;
+    btn.disabled = Boolean(loading);
+    btn.classList.toggle('is-loading', Boolean(loading));
+    const spinner = btn.querySelector('.btn-spinner');
+    if (spinner) spinner.classList.toggle('hidden', !loading);
+    const textEl = btn.querySelector('.btn-text');
+    if (label !== undefined) {
+      if (textEl) textEl.textContent = label;
+      else btn.textContent = label;
+    }
+  }
+
+  function replayClass(el, className, durationMs = 900) {
+    if (!el) return;
+    el.classList.remove(className);
+    void el.offsetWidth;
+    el.classList.add(className);
+    clearTimeout(el[`_replay_${className}`]);
+    el[`_replay_${className}`] = setTimeout(() => el.classList.remove(className), durationMs);
+  }
+
+  function syncTabControlIndicator() {
+    const ctrl = document.querySelector('.tab-control');
+    if (ctrl) ctrl.setAttribute('data-active-tab', activeTab === 'receive' ? 'receive' : 'send');
+  }
+
   function init() {
+    if (!document.documentElement.hasAttribute('data-loading-drop')) {
+      document.body.classList.add('app-booting');
+      setTimeout(() => document.body.classList.remove('app-booting'), 700);
+    }
     const safeRun = (label, fn) => {
       try { fn(); } catch (err) { console.error(`[Drop init:${label}]`, err); }
     };
@@ -1126,6 +1171,11 @@
       btn.addEventListener('click', () => {
         const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
         try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch (_) {}
+        btn.classList.remove('theme-spin');
+        void btn.offsetWidth;
+        btn.classList.add('theme-spin');
+        clearTimeout(btn._spinTimer);
+        btn._spinTimer = setTimeout(() => btn.classList.remove('theme-spin'), 360);
         applyTheme(next);
         triggerHaptic('light');
       });
@@ -1226,6 +1276,7 @@
   function switchTab(tab, opts = {}) {
     triggerHaptic('light');
     activeTab = tab === 'receive' ? 'receive' : 'send';
+    syncTabControlIndicator();
     if (activeTab === 'send') {
       tabSend.classList.add('active');
       tabSend.setAttribute('aria-selected', 'true');
@@ -1311,6 +1362,11 @@
         const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         cell.value = val ? val[val.length - 1] : '';
         cell.classList.toggle('filled', Boolean(cell.value));
+        const pinGroup = cell.closest('.pin-input-group');
+        if (pinGroup) pinGroup.classList.remove('pin-error');
+        if (cell.value) {
+          replayClass(cell, 'just-typed', 220);
+        }
 
         if (cell.value && idx < pinCells.length - 1) {
           pinCells[idx + 1].focus();
@@ -1395,6 +1451,13 @@
       const pin = getEnteredPin();
       if (pin.length !== 4) {
         showToast('Please enter the full 4-character code');
+        const pinGroup = document.querySelector('.pin-input-group');
+        if (pinGroup) {
+          pinGroup.classList.add('pin-error');
+          triggerShake(pinGroup);
+          clearTimeout(pinGroup._errTimer);
+          pinGroup._errTimer = setTimeout(() => pinGroup.classList.remove('pin-error'), 550);
+        }
         const firstEmpty = pinCells.find((c) => !c.value.trim());
         if (firstEmpty) firstEmpty.focus();
         return;
@@ -1954,6 +2017,7 @@
     stagedFiles.forEach((f, idx) => {
       const card = document.createElement('div');
       card.className = 'staged-preview-card';
+      card.style.setProperty('--chip-i', Math.min(idx, 8));
       const fname = (f.name || '').toLowerCase();
       const ftype = (f.type || '').toLowerCase();
       const isVideo = ftype.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => fname.endsWith('.' + ext));
@@ -2130,12 +2194,14 @@
       }
       const text = inputText.value.trim();
       if (!text && stagedFiles.length === 0) {
+        triggerShake(document.querySelector('.composer-box'));
+        if (inputText) inputText.focus();
         showToast('Please add text or select files');
         return;
       }
 
-      btnSendDrop.disabled = true;
-      btnSendDrop.querySelector('.btn-text').textContent = 'Preparing Drop...';
+      setCardBusy(true);
+      setButtonLoading(btnSendDrop, true, 'Creating Drop...');
 
       try {
         const isZeroDb = Boolean(checkZeroDb && checkZeroDb.checked);
@@ -2156,7 +2222,7 @@
 
         // --- OPTION A: ZERO-DATABASE LINK (100% SERVERLESS, 0 DATABASE WRITES) ---
         if (isZeroDb) {
-          btnSendDrop.querySelector('.btn-text').textContent = 'Encrypting URL Link...';
+          setButtonLoading(btnSendDrop, true, 'Encrypting URL Link...');
 
           const totalFileSize = stagedFiles.reduce((acc, f) => acc + f.size, 0) + (text ? text.length : 0);
           if (totalFileSize > 2.5 * 1024 * 1024) {
@@ -2404,8 +2470,8 @@
         showToast(err.message || 'Error creating drop');
         uploadProgressContainer.classList.add('hidden');
       } finally {
-        btnSendDrop.disabled = false;
-        btnSendDrop.querySelector('.btn-text').textContent = 'Create Drop';
+        setCardBusy(false);
+        setButtonLoading(btnSendDrop, false, 'Create Drop');
       }
     });
   }
@@ -3128,10 +3194,12 @@
   function setVaultLoadingState(isLoading, pin = '') {
     const skeleton = document.getElementById('vault-loading-skeleton');
     const statusText = document.getElementById('vault-status-text');
+    const loaderPin = document.getElementById('vault-loader-pin');
     const bulkBar = document.getElementById('vault-bulk-download-bar');
     if (isLoading) {
       if (skeleton) skeleton.classList.remove('hidden');
       if (statusText) statusText.textContent = pin ? `Loading #${pin}...` : 'Loading...';
+      if (loaderPin) loaderPin.textContent = pin || '----';
       if (receiveExpiryText) receiveExpiryText.textContent = '--:--';
       [receiveBurnNotice, vaultE2eeBadge, vaultZeroDbBadge, vaultP2pBadge,
        receivedLinkHero, receivedTextContainer, receivedImagesContainer, receivedFilesContainer, bulkBar]
@@ -3156,8 +3224,8 @@
       return;
     }
 
-    btnFetchDrop.disabled = true;
-    btnFetchDrop.textContent = 'Decrypting...';
+    setCardBusy(true);
+    setButtonLoading(btnFetchDrop, true, 'Loading...');
 
     // Show instant vault loading skeleton immediately (zero flash)
     setVaultLoadingState(true, pin);
@@ -3244,16 +3312,27 @@
     } catch (err) {
       setVaultLoadingState(false);
       switchTab('receive');
+      const pinGroup = document.querySelector('.pin-input-group');
+      if (pinGroup) {
+        pinGroup.classList.add('pin-error');
+        triggerShake(pinGroup);
+        clearTimeout(pinGroup._errTimer);
+        pinGroup._errTimer = setTimeout(() => pinGroup.classList.remove('pin-error'), 600);
+      }
       showToast(err.message || 'Failed to retrieve drop');
     } finally {
-      btnFetchDrop.disabled = false;
-      btnFetchDrop.textContent = 'Retrieve Drop';
+      setCardBusy(false);
+      setButtonLoading(btnFetchDrop, false, 'Retrieve Drop');
     }
   }
 
   // --- SHARE SCREEN RENDERING ---
   function renderShareScreen(data) {
-    sharePinCode.textContent = data.code;
+    const codeStr = String(data.code || '----');
+    sharePinCode.innerHTML = codeStr.split('').map((ch, idx) =>
+      `<span class="pin-char" style="--char-i:${idx}">${escapeHtml(ch)}</span>`
+    ).join('');
+    replayClass(viewShare, 'just-created', 950);
     shareDirectUrl.value = data.directUrl;
 
     if (data.burnAfterRead) {
@@ -3433,6 +3512,7 @@
 
     btnCopyPin.onclick = () => {
       copyTextSafe(data.code, `Code ${data.code} copied`);
+      replayClass(btnCopyPin, 'just-copied', 650);
       const hint = document.getElementById('pin-copy-hint');
       if (hint) {
         hint.textContent = 'Copied!';
@@ -3543,6 +3623,7 @@
     vaultBlobCache.clear();
     vaultInflightFetches.clear();
     setVaultLoadingState(false);
+    replayClass(viewVault, 'just-loaded', 900);
 
     while (activeVaultObjectUrls.length > 0) {
       const oldUrl = activeVaultObjectUrls.pop();
@@ -3605,6 +3686,8 @@
     // Text & Links
     if (drop.text) {
       receivedTextContainer.classList.remove('hidden');
+      receivedTextContainer.classList.add('vault-stagger-in');
+      receivedTextContainer.style.setProperty('--stagger-idx', 0);
       receivedTextContent.textContent = drop.text;
       const urls = extractUrls(drop.text);
       if (urls.length > 0) {
@@ -3651,6 +3734,8 @@
     if (bulkBar) {
       if (files.length >= 2) {
         bulkBar.classList.remove('hidden');
+        bulkBar.classList.add('vault-stagger-in');
+        bulkBar.style.setProperty('--stagger-idx', 1);
         const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
         if (bulkTitle) bulkTitle.textContent = `${files.length} files ready`;
         if (bulkMeta) {
@@ -3787,7 +3872,7 @@
       const fragment = document.createDocumentFragment();
       const asyncDecryptQueue = [];
 
-      mediaFiles.forEach((media) => {
+      mediaFiles.forEach((media, mediaIdx) => {
         const name = (media.name || '').toLowerCase();
         const type = (media.type || '').toLowerCase();
         const isVideo = type.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => name.endsWith('.' + ext));
@@ -3798,7 +3883,8 @@
         const canStreamDirect = !drop.isEncrypted && media.compressed !== 'gzip' && !hasLocalOrInline && Boolean(drop.code && media.id);
 
         const item = document.createElement('div');
-        item.className = isVideo ? 'gallery-item video-gallery-item' : 'gallery-item';
+        item.className = (isVideo ? 'gallery-item video-gallery-item' : 'gallery-item') + ' vault-stagger-in';
+        item.style.setProperty('--stagger-idx', Math.min(mediaIdx + 2, 8));
         item.title = isVideo ? 'Click to play / inspect video' : 'Click to inspect in full-screen lightbox';
 
         const wrap = document.createElement('div');
@@ -3967,9 +4053,10 @@
       receivedFilesList.innerHTML = '';
 
       const filesFragment = document.createDocumentFragment();
-      nonMediaFiles.forEach(file => {
+      nonMediaFiles.forEach((file, fileIdx) => {
         const row = document.createElement('div');
-        row.className = 'file-row';
+        row.className = 'file-row vault-stagger-in';
+        row.style.setProperty('--stagger-idx', Math.min(fileIdx + 2, 8));
         const isDir = Boolean(file.path && file.path.includes('/'));
 
         const fname = (file.name || '').toLowerCase();
@@ -4594,6 +4681,7 @@
 
     if (path.length === 4 && /^[A-Z0-9]{4}$/.test(path)) {
       activeTab = 'receive';
+      syncTabControlIndicator();
       if (tabReceive) {
         tabReceive.classList.add('active');
         tabReceive.setAttribute('aria-selected', 'true');

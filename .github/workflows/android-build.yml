@@ -155,7 +155,7 @@ jobs:
             "sizeBytes": ${APK_SIZE},
             "minSupportedVersionCode": 10000,
             "mandatory": false,
-            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Unified bulk download bar (.zip + save individually), instant drop loading with parallel prefetch & skeleton, direct media streaming, lazy vendor/audio loading, and halved D1 round-trips.",
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Simplified premium UI/UX with staggered first-load entrance, gliding Send/Receive switcher, tactile Create Drop & Load Drop animations, draw-on Vault checkmark, and full reduced-motion support.",
             "publishedAt": "${PUB_AT}"
           }
           EOF
@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Unified Bulk Download Bar: Download all files (images, videos, documents, or mixed) as a .zip archive with concurrent fetching & duplicate-name protection, or save individually\n• Eliminated First-Load Drop Lag: Synchronous gallery rendering with shimmer, direct image/video streaming, parallel prefetch with instant skeleton, lazy vendor libs & audio, and halved D1 round-trips"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Premium Motion Choreography: Staggered first-load entrance, gliding Send/Receive pill, tactile PIN pop & error shake, animated Create Drop ripple & 4-char slot-reveal, and draw-on Vault checkmark\n• Simplified Tactile Surface: Top-edge loading hairline, button sheen spinners, animated droplet loader, refined daylight/graphite depth, and full reduced-motion support"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,9 +198,8 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • **Unified Bulk Download Bar:** Download all dropped files (images, videos, documents, folders, or mixed) with one tap as a `.zip` archive (concurrent fetching, duplicate-name protection, `STORE` speed packing, live progress) or **Save Individually**.
-            • **Eliminated First-Load Drop Lag:** Synchronous media card rendering with shimmer placeholders, direct progressive image/video streaming, parallel `<head>` prefetch with instant Vault skeleton, lazy-loaded 412 KB vendor libraries & audio files, and halved Cloudflare D1 query round-trips.
-            • **Streamed Inspector:** Unencrypted remote audio/video plays directly with HTTP 206 Range seeking instead of downloading into RAM first.
+            • **Premium Motion Choreography:** Staggered first-load entrance, gliding segmented Send/Receive switcher, tactile PIN box pops & error shake, animated Create Drop ripple + 4-digit slot-reveal, and draw-on Vault checkmark with staggered media/file entrances.
+            • **Refined Minimalist Surface:** Subtle daylight/graphite depth, top-edge progress hairline during drop creation and loading, shimmering button spinners, animated droplet loader badge, and full `prefers-reduced-motion` support.
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

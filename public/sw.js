@@ -1,5 +1,5 @@
 // Drop PWA Service Worker
-const CACHE_NAME = 'drop-pwa-v2.3.0';
+const CACHE_NAME = 'drop-pwa-v2.4.0';
 
 const PRECACHE_ASSETS = [
   '/',

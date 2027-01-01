@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.3.0';
+window.APP_VERSION = '2.4.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.3.0',
+    version: '2.4.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Motion & UX',
+    highlights: [
+      'Premium Motion Choreography: Staggered first-load entrance, gliding segmented Send/Receive switcher, tactile PIN pop & validation shake, animated drop-creation ripple & 4-digit slot-reveal, and draw-on Vault checkmark with staggered card entrances',
+      'Refined Minimalist Surface: Subtle daylight/graphite depth, top-edge progress hairline during transfers, shimmering button loading states, animated droplet loader badge, and smooth full reduced-motion support'
+    ]
+  },
+  {
+    version: '2.3.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Speed & Bulk DL',
     highlights: [
       'Unified Bulk Download Bar: Download all files (images, videos, documents, folders, or mixed drops) in one click as a .zip archive with concurrent fetching, duplicate-name protection, and live progress — or save them individually',
