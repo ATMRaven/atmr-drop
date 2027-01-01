@@ -15,7 +15,8 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet"></noscript>
   <script>
     (function() {
       try {
@@ -30,6 +31,27 @@
           window.location.origin === 'capacitor://localhost'
         );
         if (isCap) document.documentElement.setAttribute('data-native', 'true');
+        if (!isCap && !window.location.hash.includes('zdrop=')) {
+          var pathPin = window.location.pathname.replace(/^\//, '').toUpperCase();
+          var pin = (/^[A-Z0-9]{4}$/.test(pathPin)) ? pathPin : '';
+          if (!pin) {
+            var hm = window.location.hash.match(/^#([A-Za-z0-9]{4})(?:$|[^A-Za-z0-9])/);
+            if (hm && !hm[1].toLowerCase().startsWith('key')) pin = hm[1].toUpperCase();
+          }
+          if (pin) {
+            document.documentElement.setAttribute('data-loading-drop', pin);
+            window.__prefetchedDrop = {
+              pin: pin,
+              promise: fetch('/api/drop/' + pin, { credentials: 'same-origin' })
+                .then(function(r) {
+                  return r.json().catch(function() { return {}; }).then(function(d) {
+                    return { ok: r.ok, status: r.status, data: d };
+                  });
+                })
+                .catch(function(err) { return { ok: false, error: err }; })
+            };
+          }
+        }
       } catch (_) {}
     })();
   </script>
@@ -537,9 +559,21 @@
         <div class="vault-header">
           <div class="vault-status">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-            <span>Ready</span>
+            <span id="vault-status-text">Ready</span>
           </div>
           <span id="receive-expiry-text" class="time-badge">14:59</span>
+        </div>
+
+        <div id="vault-loading-skeleton" class="vault-loading-skeleton hidden" aria-busy="true" aria-label="Loading drop">
+          <div class="skeleton-line skeleton-title"></div>
+          <div class="skeleton-bar"></div>
+          <div class="skeleton-grid">
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+            <div class="skeleton-card"></div>
+          </div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
         </div>
 
         <div class="vault-tech-row">
@@ -604,6 +638,31 @@
           <div id="received-text-content" class="text-preview-box"></div>
         </div>
 
+        <div id="vault-bulk-download-bar" class="vault-bulk-bar hidden">
+          <div class="vault-bulk-top">
+            <div class="vault-bulk-info">
+              <span id="vault-bulk-title" class="vault-bulk-title">0 files ready</span>
+              <span id="vault-bulk-meta" class="vault-bulk-meta">0 B total</span>
+            </div>
+            <div class="vault-bulk-actions">
+              <button type="button" id="btn-download-all-zip" class="btn-primary sm">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v13H3V8"></path><path d="M1 3h22v5H1z"></path><path d="M12 12v6"></path><polyline points="9 15 12 18 15 15"></polyline></svg>
+                <span>Download All (.zip)</span>
+              </button>
+              <button type="button" id="btn-download-all-separate" class="btn-secondary sm">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Save Individually</span>
+              </button>
+            </div>
+          </div>
+          <div id="vault-bulk-progress" class="vault-bulk-progress hidden">
+            <div class="vault-bulk-progress-track">
+              <div id="vault-bulk-progress-bar" class="vault-bulk-progress-bar" style="width: 0%;"></div>
+            </div>
+            <span id="vault-bulk-progress-text" class="vault-bulk-progress-text">Preparing...</span>
+          </div>
+        </div>
+
         <div id="received-images-container" class="vault-block hidden">
           <div class="block-top">
             <span class="block-label" id="received-media-label">Media (<span id="images-count">0</span>)</span>
@@ -614,7 +673,6 @@
         <div id="received-files-container" class="vault-block hidden">
           <div class="block-top">
             <span class="block-label">Files (<span id="files-count">0</span>)</span>
-            <button type="button" id="btn-download-all-zip" class="btn-secondary sm">Download ZIP</button>
           </div>
           <div id="received-files-list" class="file-rows-list"></div>
         </div>
@@ -1063,11 +1121,8 @@
   <!-- Toast notifications -->
   <div id="toast-container" class="toast-shelf" aria-live="polite" aria-atomic="true"></div>
 
-  <!-- Scripts -->
-  <script src="vendor/qrcode.js"></script>
-  <script src="vendor/jszip.min.js"></script>
-  <script src="vendor/jsqr.min.js"></script>
-  <script src="version.js"></script>
-  <script src="app.js"></script>
+  <!-- Scripts (vendor libraries lazy-loaded on demand) -->
+  <script src="version.js" defer></script>
+  <script src="app.js" defer></script>
 </body>
 </html>

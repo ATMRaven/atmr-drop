@@ -2120,11 +2120,59 @@ header, nav, footer, button, .tab-control, .options-bar {
   cursor: pointer;
 }
 
+.gallery-img-wrap.is-loading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 25%,
+    var(--border) 50%,
+    var(--surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: dropShimmer 1.3s ease-in-out infinite;
+  z-index: 1;
+  pointer-events: none;
+}
+
 .gallery-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.gallery-img.loaded {
+  opacity: 1;
+}
+
+.gallery-video-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border: 0;
+  border-radius: 0;
+}
+
+.gallery-locked-placeholder,
+.gallery-video-poster {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px;
+  text-align: center;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 .gallery-hover-badge,
@@ -3534,6 +3582,182 @@ header, nav, footer, button, .tab-control, .options-bar {
   .btn-apk-header { width: 40px; padding: 0; justify-content: center; }
   .pin-box { width: 48px; height: 56px; }
   .options-bar { flex-wrap: wrap; gap: 8px 14px; }
+}
+
+/* Instant Drop Loading Skeleton (zero flash on direct /ABCD URLs) */
+html[data-loading-drop] #view-send,
+html[data-loading-drop] #view-receive,
+html[data-loading-drop] #view-share {
+  display: none !important;
+}
+
+html[data-loading-drop] #view-vault {
+  display: flex !important;
+}
+
+html[data-loading-drop] #vault-loading-skeleton {
+  display: flex !important;
+}
+
+html[data-loading-drop] #view-vault > :not(.vault-header):not(#vault-loading-skeleton) {
+  display: none !important;
+}
+
+@keyframes dropShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.vault-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.vault-loading-skeleton.hidden {
+  display: none;
+}
+
+.skeleton-line,
+.skeleton-bar,
+.skeleton-card,
+.skeleton-row {
+  border-radius: 10px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 25%,
+    var(--border) 50%,
+    var(--surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: dropShimmer 1.3s ease-in-out infinite;
+}
+
+.skeleton-title {
+  height: 14px;
+  width: 42%;
+  border-radius: 6px;
+}
+
+.skeleton-bar {
+  height: 52px;
+  width: 100%;
+  border-radius: var(--r-box);
+}
+
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.skeleton-card {
+  aspect-ratio: 1 / 1;
+}
+
+.skeleton-row {
+  height: 48px;
+  width: 100%;
+}
+
+/* Unified Vault Bulk Download Bar */
+.vault-bulk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-box);
+  background: var(--surface-subtle);
+}
+
+.vault-bulk-bar.hidden {
+  display: none;
+}
+
+.vault-bulk-top {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.vault-bulk-info {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vault-bulk-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.25;
+}
+
+.vault-bulk-meta {
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.vault-bulk-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  width: 100%;
+}
+
+.vault-bulk-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.vault-bulk-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vault-bulk-progress.hidden {
+  display: none;
+}
+
+.vault-bulk-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.vault-bulk-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 160ms ease-out;
+}
+
+.vault-bulk-progress-text {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 480px) {
+  .vault-bulk-actions button {
+    min-height: 38px;
+    padding: 0 8px;
+    font-size: 0.76rem;
+  }
 }
 
 /* Reduced motion */

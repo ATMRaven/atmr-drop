@@ -1,11 +1,21 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.2.2';
+window.APP_VERSION = '2.3.0';
 
 window.APP_CHANGELOG = [
   {
+    version: '2.3.0',
+    date: 'Jan 1, 2027',
+    isLatest: true,
+    badge: 'Speed & Bulk DL',
+    highlights: [
+      'Unified Bulk Download Bar: Download all files (images, videos, documents, folders, or mixed drops) in one click as a .zip archive with concurrent fetching, duplicate-name protection, and live progress — or save them individually',
+      'Eliminated First-Load Drop Lag: Media gallery cards render immediately with shimmer placeholders while streaming progressively, direct /PIN URLs prefetch in parallel with an instant Vault skeleton, 412 KB of vendor libraries and audio files lazy-load on demand, and Cloudflare D1 query round-trips are halved'
+    ]
+  },
+  {
     version: '2.2.2',
     date: 'Dec 25, 2026',
-    isLatest: true,
+    isLatest: false,
     badge: 'Mobile Fix',
     highlights: [
       'Fixed Unresponsive Mobile Controls & Receive Tab: In Capacitor Android, Network.addListener() returns a plain listener handle ({ remove }) rather than a Promise — calling .catch() directly threw a TypeError during init() before tabs, upload controls, modals, and back navigation were wired',

@@ -15,7 +15,7 @@ type AssertFalse<T extends false> = T;
 export type _FixedLengthStreamNotAny = AssertFalse<IsAny<typeof FixedLengthStream>>;
 
 // Single source of truth for backend version
-const APP_VERSION = '2.2.2';
+const APP_VERSION = '2.3.0';
 
 // Storage thresholds & limits
 const MAX_CHUNK_SIZE = 24 * 1024 * 1024; // 24 MiB (25,165,824 bytes) server-enforced chunk ceiling
@@ -1844,39 +1844,37 @@ async function handleGetDrop(
     }
 
     const now = Date.now();
-    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
-
-    if (!row) {
-      recordPinFailure(clientIp);
-      return jsonResponse({ error: 'Drop not found or has expired' }, 404);
-    }
-
-    const drop = rowToDrop(row);
-
-    if (drop.burned) {
-      if (!isPeek) {
-        return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
-      }
-      if (drop.burnAt && drop.burnAt <= now) {
-        return jsonResponse({ error: 'Drop has expired' }, 404);
-      }
-      return jsonResponse({
-        success: true,
-        drop: {
-          ...toPublicDrop(drop),
-          pickedUp: true,
-          pickedUpAt: drop.pickedUpAt || now,
-          retrievedCount: Math.max(1, drop.retrievedCount || 1),
-          remainingSeconds: 0,
-        },
-      });
-    }
-
-    if (drop.expiresAt <= now) {
-      return jsonResponse({ error: 'Drop has expired' }, 404);
-    }
 
     if (isPeek) {
+      const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+
+      if (!row) {
+        recordPinFailure(clientIp);
+        return jsonResponse({ error: 'Drop not found or has expired' }, 404);
+      }
+
+      const drop = rowToDrop(row);
+
+      if (drop.burned) {
+        if (drop.burnAt && drop.burnAt <= now) {
+          return jsonResponse({ error: 'Drop has expired' }, 404);
+        }
+        return jsonResponse({
+          success: true,
+          drop: {
+            ...toPublicDrop(drop),
+            pickedUp: true,
+            pickedUpAt: drop.pickedUpAt || now,
+            retrievedCount: Math.max(1, drop.retrievedCount || 1),
+            remainingSeconds: 0,
+          },
+        });
+      }
+
+      if (drop.expiresAt <= now) {
+        return jsonResponse({ error: 'Drop has expired' }, 404);
+      }
+
       const isPickedUp = Boolean(drop.pickedUpAt) || drop.retrievedCount > 0;
       const etag = `W/"drop-${code}-${drop.retrievedCount}-${isPickedUp ? 'p' : 'w'}-${drop.expiresAt}"`;
       if (request.headers.get('If-None-Match') === etag) {
@@ -1903,51 +1901,43 @@ async function handleGetDrop(
       );
     }
 
-    // Active retrieval (!isPeek)
-    let downloadToken: string | undefined;
-    let updatedRow: DropRow | null = null;
+    // Active retrieval (!isPeek): single atomic D1 round-trip handling both normal and burn-after-read drops
+    const candidateDownloadToken = generateDownloadToken();
+    const candidateDownloadTokenHash = bytesToHex(await sha256(candidateDownloadToken));
+    const burnAt = now + BURN_GRACE_PERIOD_MS;
 
-    if (drop.burnAfterRead) {
-      downloadToken = generateDownloadToken();
-      const downloadTokenHash = bytesToHex(await sha256(downloadToken));
-      const burnAt = now + BURN_GRACE_PERIOD_MS;
+    const updatedRow = await env.DB.prepare(
+      `UPDATE drops
+       SET burned = CASE WHEN burn_after_read = 1 THEN 1 ELSE burned END,
+           retrieved_count = retrieved_count + 1,
+           picked_up_at = COALESCE(picked_up_at, ?),
+           burn_at = CASE WHEN burn_after_read = 1 THEN ? ELSE burn_at END,
+           download_token_hash = CASE WHEN burn_after_read = 1 THEN ? ELSE download_token_hash END
+       WHERE code = ? AND burned = 0 AND expires_at > ?
+       RETURNING *`
+    )
+      .bind(now, burnAt, candidateDownloadTokenHash, code, now)
+      .first<DropRow>();
 
-      // Globally atomic compare-and-swap across all Cloudflare colos
-      updatedRow = await env.DB.prepare(
-        `UPDATE drops
-         SET burned = 1,
-             retrieved_count = retrieved_count + 1,
-             picked_up_at = COALESCE(picked_up_at, ?),
-             burn_at = ?,
-             download_token_hash = ?
-         WHERE code = ? AND burned = 0 AND expires_at > ?
-         RETURNING *`
-      )
-        .bind(now, burnAt, downloadTokenHash, code, now)
-        .first<DropRow>();
+    if (!updatedRow) {
+      const fallbackRow = await env.DB.prepare('SELECT burned, expires_at FROM drops WHERE code = ?')
+        .bind(code)
+        .first<{ burned: number; expires_at: number }>();
 
-      if (!updatedRow) {
-        return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
-      }
-      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: 2 }));
-    } else {
-      updatedRow = await env.DB.prepare(
-        `UPDATE drops
-         SET retrieved_count = retrieved_count + 1,
-             picked_up_at = COALESCE(picked_up_at, ?)
-         WHERE code = ? AND burned = 0 AND expires_at > ?
-         RETURNING *`
-      )
-        .bind(now, code, now)
-        .first<DropRow>();
-
-      if (!updatedRow) {
+      if (!fallbackRow) {
+        recordPinFailure(clientIp);
         return jsonResponse({ error: 'Drop not found or has expired' }, 404);
       }
-      ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: 2 }));
+      if (fallbackRow.burned === 1) {
+        return jsonResponse({ error: 'Drop has already been burned and is no longer available' }, 404);
+      }
+      return jsonResponse({ error: 'Drop has expired' }, 404);
     }
 
+    ctx.waitUntil(recordQuotaMetrics(env, { rowsWritten: 1, rowsRead: 1 }));
+
     const updatedDrop = rowToDrop(updatedRow);
+    const downloadToken = updatedDrop.burnAfterRead ? candidateDownloadToken : undefined;
     const effectiveExpiry = updatedDrop.burned && updatedDrop.burnAt ? updatedDrop.burnAt : updatedDrop.expiresAt;
     const effectiveRemainingSeconds = Math.max(0, Math.floor((effectiveExpiry - now) / 1000));
 
@@ -1989,7 +1979,18 @@ async function handleGetFile(
     const rangeHeader = request.headers.get('Range');
     const now = Date.now();
 
-    const row = await env.DB.prepare('SELECT * FROM drops WHERE code = ?').bind(code).first<DropRow>();
+    const row = await env.DB.prepare(
+      `SELECT d.*,
+              fc.size AS c0_size,
+              fc.sanity_url AS c0_sanity_url,
+              fc.inline_b64 AS c0_inline_b64
+       FROM drops d
+       LEFT JOIN file_chunks fc
+         ON fc.storage_id = d.storage_id AND fc.file_id = ? AND fc.chunk_index = 0
+       WHERE d.code = ?`
+    )
+      .bind(fileId, code)
+      .first<DropRow & { c0_size: number | null; c0_sanity_url: string | null; c0_inline_b64: string | null }>();
     if (!row) {
       return jsonResponse({ error: 'Drop not found or expired' }, 404);
     }
@@ -2041,11 +2042,16 @@ async function handleGetFile(
 
     // 1. Multi-part streaming (chunkCount > 1)
     if (chunkCount > 1) {
-      const metaRow = await env.DB.prepare(
-        'SELECT total_size, chunk_size, chunk_count, finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
-      )
-        .bind(drop.storageId, fileId)
-        .first<{ total_size: number; chunk_size: number; chunk_count: number; finalized: number }>();
+      const [metaBatch, chunkListBatch] = await env.DB.batch([
+        env.DB.prepare(
+          'SELECT total_size, chunk_size, chunk_count, finalized FROM file_meta WHERE storage_id = ? AND file_id = ?'
+        ).bind(drop.storageId, fileId),
+        env.DB.prepare(
+          'SELECT chunk_index, size, sanity_url FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
+        ).bind(drop.storageId, fileId),
+      ]);
+
+      const metaRow = (metaBatch.results?.[0] as { total_size: number; chunk_size: number; chunk_count: number; finalized: number } | undefined) || null;
 
       const declaredChunkSize = fileMeta.chunkSize || MAX_CHUNK_SIZE;
       if (
@@ -2072,11 +2078,7 @@ async function handleGetFile(
         return jsonResponse({ error: 'Metadata internally inconsistent' }, 500);
       }
 
-      const chunkList = await env.DB.prepare(
-        'SELECT chunk_index, size, sanity_url FROM file_chunks WHERE storage_id = ? AND file_id = ? ORDER BY chunk_index ASC'
-      )
-        .bind(drop.storageId, fileId)
-        .all<{ chunk_index: number; size: number; sanity_url: string | null }>();
+      const chunkList = chunkListBatch as { results?: Array<{ chunk_index: number; size: number; sanity_url: string | null }> };
 
       const chunkMap = new Map<number, { size: number; sanity_url: string | null }>();
       for (const c of chunkList.results || []) {
@@ -2292,16 +2294,15 @@ async function handleGetFile(
       });
     }
 
-    // 2. Single chunk (chunk_index = 0): either D1 inline or Sanity CDN
-    const chunk0Row = await env.DB.prepare(
-      'SELECT size, sanity_url, inline_b64 FROM file_chunks WHERE storage_id = ? AND file_id = ? AND chunk_index = 0'
-    )
-      .bind(drop.storageId, fileId)
-      .first<{ size: number; sanity_url: string | null; inline_b64: string | null }>();
-
-    if (!chunk0Row) {
+    // 2. Single chunk (chunk_index = 0): already fetched via LEFT JOIN with drop
+    if (row.c0_size === null && row.c0_sanity_url === null && row.c0_inline_b64 === null) {
       return jsonResponse({ error: 'File not found or expired' }, 404);
     }
+    const chunk0Row = {
+      size: row.c0_size ?? 0,
+      sanity_url: row.c0_sanity_url,
+      inline_b64: row.c0_inline_b64,
+    };
 
     // 2A. D1 Inline bytes (<= 128 KB)
     if (chunk0Row.inline_b64 !== null) {

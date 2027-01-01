@@ -9,6 +9,10 @@
   let activeUploadAbort = null;
   let activeStagedObjectUrls = [];
   let activeVaultObjectUrls = [];
+  let vaultRenderGeneration = 0;
+  const vaultBlobCache = new Map();
+  const vaultInflightFetches = new Map();
+  const loadedScripts = new Map();
   let countdownTimer = null;
   let bannerTimer = null;
   let historyRefreshTimer = null;
@@ -359,27 +363,83 @@
     showToast(`Downloading "${safeFilename}"...`);
   }
 
-  // --- SOUND SYSTEM ---
-  const audioCtx = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) ? new (window.AudioContext || window.webkitAudioContext)() : null;
-  const dropSounds = [
-    new Audio('sounds/drop_1.mp3'),
-    new Audio('sounds/drop_2.mp3'),
-    new Audio('sounds/drop_3.mp3'),
-    new Audio('sounds/drop_4.mp3'),
-    new Audio('sounds/drop_5.mp3'),
-    new Audio('sounds/drop_6.mp3'),
-    new Audio('sounds/drop_7.mp3')
-  ];
-  dropSounds.forEach(s => { s.preload = 'auto'; });
+  function loadScriptOnce(src) {
+    if (loadedScripts.has(src)) return loadedScripts.get(src);
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing && existing.dataset.loaded === '1') {
+      return Promise.resolve();
+    }
+    const promise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.async = true;
+      s.onload = () => {
+        s.dataset.loaded = '1';
+        resolve();
+      };
+      s.onerror = () => {
+        loadedScripts.delete(src);
+        reject(new Error(`Failed to load ${src}`));
+      };
+      document.head.appendChild(s);
+    });
+    loadedScripts.set(src, promise);
+    return promise;
+  }
 
-  const soundPop = new Audio('sounds/drop_pop.mp3');
-  soundPop.preload = 'auto';
+  function ensureQrCodeLib() {
+    if (typeof window.qrcode === 'function' || typeof window.QRCode === 'function') {
+      return Promise.resolve();
+    }
+    return loadScriptOnce('vendor/qrcode.js');
+  }
+
+  function ensureJsZipLib() {
+    if (typeof window.JSZip === 'function') {
+      return Promise.resolve();
+    }
+    return loadScriptOnce('vendor/jszip.min.js');
+  }
+
+  function ensureJsQrLib() {
+    if (typeof window.jsQR === 'function') {
+      return Promise.resolve();
+    }
+    return loadScriptOnce('vendor/jsqr.min.js');
+  }
+
+  // --- SOUND SYSTEM (LAZY ON-DEMAND LOADING) ---
+  let audioCtx = null;
+  const DROP_SOUND_PATHS = [
+    'sounds/drop_1.mp3',
+    'sounds/drop_2.mp3',
+    'sounds/drop_3.mp3',
+    'sounds/drop_4.mp3',
+    'sounds/drop_5.mp3',
+    'sounds/drop_6.mp3',
+    'sounds/drop_7.mp3'
+  ];
+  const dropSoundCache = new Array(DROP_SOUND_PATHS.length).fill(null);
+  let soundPop = null;
 
   let isSoundMuted = typeof window !== 'undefined' && localStorage.getItem('atmr_drop_sound_muted') === 'true';
 
   function getRandomDropSound() {
-    const idx = Math.floor(Math.random() * dropSounds.length);
-    return dropSounds[idx];
+    const idx = Math.floor(Math.random() * DROP_SOUND_PATHS.length);
+    if (!dropSoundCache[idx]) {
+      const a = new Audio(DROP_SOUND_PATHS[idx]);
+      a.preload = 'none';
+      dropSoundCache[idx] = a;
+    }
+    return dropSoundCache[idx];
+  }
+
+  function getPopSound() {
+    if (!soundPop) {
+      soundPop = new Audio('sounds/drop_pop.mp3');
+      soundPop.preload = 'none';
+    }
+    return soundPop;
   }
 
   function playChime(type) {
@@ -397,7 +457,7 @@
           return;
         }
       } else {
-        const audio = soundPop;
+        const audio = getPopSound();
         if (audio) {
           audio.currentTime = 0;
           audio.volume = 0.85;
@@ -413,7 +473,11 @@
   }
 
   function playSyntheticChime(type) {
-    if (isSoundMuted || !audioCtx) return;
+    if (isSoundMuted) return;
+    if (!audioCtx && typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
+    }
+    if (!audioCtx) return;
     try {
       if (audioCtx.state === 'suspended') audioCtx.resume();
       const now = audioCtx.currentTime;
@@ -930,15 +994,17 @@
     const container = document.getElementById('apk-qr-canvas');
     if (!container || container._rendered) return;
     const apkUrl = 'https://drop.atmr.workers.dev/api/apk/latest';
-    try {
-      if (typeof window.qrcode === 'function') {
-        const qr = window.qrcode(0, 'M');
-        qr.addData(apkUrl);
-        qr.make();
-        container.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true });
-        container._rendered = true;
-      }
-    } catch (_) {}
+    ensureQrCodeLib().then(() => {
+      try {
+        if (typeof window.qrcode === 'function' && !container._rendered) {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(apkUrl);
+          qr.make();
+          container.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true });
+          container._rendered = true;
+        }
+      } catch (_) {}
+    }).catch(() => {});
     fetch(getApiUrl('/api/version'))
       .then((r) => (r.ok ? r.json() : null))
       .then((info) => {
@@ -1411,6 +1477,11 @@
     qrScannerModal.classList.add('show');
     qrScannerModal.setAttribute('aria-hidden', 'false');
     qrStatusHint.textContent = 'Point camera at sender\'s QR code';
+
+    // Lazy-load jsQR only if needed (or in background while camera opens)
+    if (!('BarcodeDetector' in window)) {
+      ensureJsQrLib().catch(() => {});
+    }
 
     try {
       qrScannerStream = await navigator.mediaDevices.getUserMedia({
@@ -2985,11 +3056,101 @@
     throw new Error('File data could not be loaded');
   }
 
+  function getVaultBlobCacheKey(file, dropCode, e2eeKey) {
+    return `${dropCode || 'local'}:${file.id || file.name}:${e2eeKey ? '1' : '0'}`;
+  }
+
+  async function resolveFileBlobCached(file, dropCode = null, e2eeKey = null, downloadToken = null) {
+    if (!file) throw new Error('No file provided');
+    if (file instanceof File || file instanceof Blob) return file;
+    if (file.fileHandle instanceof File || file.fileHandle instanceof Blob) return file.fileHandle;
+
+    const key = getVaultBlobCacheKey(file, dropCode, e2eeKey);
+    if (vaultBlobCache.has(key)) {
+      return vaultBlobCache.get(key);
+    }
+    if (vaultInflightFetches.has(key)) {
+      return vaultInflightFetches.get(key);
+    }
+
+    const promise = resolveFileBlob(file, dropCode, e2eeKey, downloadToken)
+      .then((blob) => {
+        if (blob) vaultBlobCache.set(key, blob);
+        vaultInflightFetches.delete(key);
+        return blob;
+      })
+      .catch((err) => {
+        vaultInflightFetches.delete(key);
+        throw err;
+      });
+    vaultInflightFetches.set(key, promise);
+    return promise;
+  }
+
+  async function runWithConcurrency(items, concurrency, workerFn) {
+    if (!items || items.length === 0) return;
+    let cursor = 0;
+    const workers = [];
+    const limit = Math.min(concurrency, items.length);
+    for (let i = 0; i < limit; i++) {
+      workers.push((async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          await workerFn(items[idx], idx);
+        }
+      })());
+    }
+    await Promise.all(workers);
+  }
+
+  function uniqueZipPath(usedPaths, rawPath) {
+    const clean = (rawPath || 'file').replace(/^\/+/, '') || 'file';
+    if (!usedPaths.has(clean)) {
+      usedPaths.add(clean);
+      return clean;
+    }
+    const slashIdx = clean.lastIndexOf('/');
+    const dir = slashIdx >= 0 ? clean.slice(0, slashIdx + 1) : '';
+    const base = slashIdx >= 0 ? clean.slice(slashIdx + 1) : clean;
+    const dotIdx = base.lastIndexOf('.');
+    const stem = dotIdx > 0 ? base.slice(0, dotIdx) : base;
+    const ext = dotIdx > 0 ? base.slice(dotIdx) : '';
+    let n = 2;
+    let candidate = `${dir}${stem} (${n})${ext}`;
+    while (usedPaths.has(candidate)) {
+      n++;
+      candidate = `${dir}${stem} (${n})${ext}`;
+    }
+    usedPaths.add(candidate);
+    return candidate;
+  }
+
+  function setVaultLoadingState(isLoading, pin = '') {
+    const skeleton = document.getElementById('vault-loading-skeleton');
+    const statusText = document.getElementById('vault-status-text');
+    const bulkBar = document.getElementById('vault-bulk-download-bar');
+    if (isLoading) {
+      if (skeleton) skeleton.classList.remove('hidden');
+      if (statusText) statusText.textContent = pin ? `Loading #${pin}...` : 'Loading...';
+      if (receiveExpiryText) receiveExpiryText.textContent = '--:--';
+      [receiveBurnNotice, vaultE2eeBadge, vaultZeroDbBadge, vaultP2pBadge,
+       receivedLinkHero, receivedTextContainer, receivedImagesContainer, receivedFilesContainer, bulkBar]
+        .forEach(el => { if (el) el.classList.add('hidden'); });
+      const e2eePrompt = document.getElementById('vault-e2ee-unlock');
+      if (e2eePrompt) e2eePrompt.classList.add('hidden');
+    } else {
+      document.documentElement.removeAttribute('data-loading-drop');
+      if (skeleton) skeleton.classList.add('hidden');
+      if (statusText) statusText.textContent = 'Ready';
+    }
+  }
+
   // --- RETRIEVE DROP & ZERO-KNOWLEDGE DECRYPTION ---
   async function fetchDropByPin(pin) {
     // Check if this PIN belongs to a locally stored Zero-DB drop in Vault History
     const historyItem = getVaultHistory().find(h => h.code === pin && h.isZeroDb && h.zdropB64 && h.e2eeKeyB64);
     if (historyItem) {
+      document.documentElement.removeAttribute('data-loading-drop');
       clearPinInputs();
       loadZeroDbDrop(historyItem.zdropB64, historyItem.e2eeKeyB64, pin);
       return;
@@ -2998,12 +3159,30 @@
     btnFetchDrop.disabled = true;
     btnFetchDrop.textContent = 'Decrypting...';
 
-    try {
-      const res = await fetch(getApiUrl(`/api/drop/${pin}`));
-      const data = await res.json();
+    // Show instant vault loading skeleton immediately (zero flash)
+    setVaultLoadingState(true, pin);
+    showView('vault');
 
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Drop not found or expired');
+    try {
+      let ok = false;
+      let data = null;
+
+      // Consume <head> prefetched request if matching PIN (eliminates JS/API waterfall)
+      if (window.__prefetchedDrop && window.__prefetchedDrop.pin === pin) {
+        const prefetched = window.__prefetchedDrop;
+        window.__prefetchedDrop = null;
+        const result = await prefetched.promise;
+        if (result && result.error) throw result.error;
+        ok = Boolean(result && result.ok);
+        data = (result && result.data) || {};
+      } else {
+        const res = await fetch(getApiUrl(`/api/drop/${pin}`));
+        ok = res.ok;
+        data = await res.json();
+      }
+
+      if (!ok || !data || !data.success) {
+        throw new Error((data && data.error) || 'Drop not found or expired');
       }
 
       playChime('success');
@@ -3049,16 +3228,22 @@
         status: data.drop.burnAfterRead ? 'burned' : 'active'
       });
 
+      setVaultLoadingState(false);
       renderVaultScreen(data.drop, e2eeKey);
       showView('vault');
       showToast(data.drop.isEncrypted && !e2eeKey
         ? `Drop #${data.drop.code} loaded — paste decryption key to unlock`
         : `Drop #${data.drop.code} decrypted!`);
 
-      // Try WebRTC P2P connection to sender if active
-      initWebRTCReceiver(data.drop.code);
+      // Defer WebRTC signaling slightly so it never contends with initial media/file loads
+      const dropCodeForRtc = data.drop.code;
+      setTimeout(() => {
+        if (currentView === 'vault') initWebRTCReceiver(dropCodeForRtc);
+      }, 350);
 
     } catch (err) {
+      setVaultLoadingState(false);
+      switchTab('receive');
       showToast(err.message || 'Failed to retrieve drop');
     } finally {
       btnFetchDrop.disabled = false;
@@ -3200,38 +3385,43 @@
       }
     }
 
-    // Generate Vector SVG QR Code
+    // Generate Vector SVG QR Code (lazy-loaded on demand)
     if (shareQrcodeCanvas) {
       shareQrcodeCanvas.innerHTML = '';
-      try {
-        if (typeof window.qrcode === 'function') {
-          const qr = window.qrcode(0, 'M');
-          qr.addData(data.directUrl);
-          qr.make();
-          shareQrcodeCanvas.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-        } else if (typeof window.QRCode === 'function') {
-          new window.QRCode(shareQrcodeCanvas, {
-            text: data.directUrl,
-            width: 140,
-            height: 140,
-            colorDark: '#000000',
-            colorLight: '#ffffff',
-            correctLevel: (window.QRCode.CorrectLevel && window.QRCode.CorrectLevel.M) || 0
-          });
-        }
-      } catch (err) {
-        console.error('Failed to generate vector SVG QR code:', err);
+      const targetUrl = data.directUrl;
+      ensureQrCodeLib().then(() => {
         try {
           if (typeof window.qrcode === 'function') {
             const qr = window.qrcode(0, 'M');
-            qr.addData(data.directUrl);
+            qr.addData(targetUrl);
             qr.make();
-            shareQrcodeCanvas.innerHTML = qr.createImgTag(4, 8);
+            shareQrcodeCanvas.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+          } else if (typeof window.QRCode === 'function') {
+            new window.QRCode(shareQrcodeCanvas, {
+              text: targetUrl,
+              width: 140,
+              height: 140,
+              colorDark: '#000000',
+              colorLight: '#ffffff',
+              correctLevel: (window.QRCode.CorrectLevel && window.QRCode.CorrectLevel.M) || 0
+            });
           }
-        } catch (imgErr) {
-          console.error('Failed to generate fallback IMG QR code:', imgErr);
+        } catch (err) {
+          console.error('Failed to generate vector SVG QR code:', err);
+          try {
+            if (typeof window.qrcode === 'function') {
+              const qr = window.qrcode(0, 'M');
+              qr.addData(targetUrl);
+              qr.make();
+              shareQrcodeCanvas.innerHTML = qr.createImgTag(4, 8);
+            }
+          } catch (imgErr) {
+            console.error('Failed to generate fallback IMG QR code:', imgErr);
+          }
         }
-      }
+      }).catch((err) => {
+        console.error('Failed to load QR library:', err);
+      });
     }
 
     // Start Countdown
@@ -3349,6 +3539,11 @@
 
   // --- VAULT SCREEN RENDERING ---
   function renderVaultScreen(drop, e2eeKey) {
+    const gen = ++vaultRenderGeneration;
+    vaultBlobCache.clear();
+    vaultInflightFetches.clear();
+    setVaultLoadingState(false);
+
     while (activeVaultObjectUrls.length > 0) {
       const oldUrl = activeVaultObjectUrls.pop();
       try { URL.revokeObjectURL(oldUrl); } catch (_) {}
@@ -3440,19 +3635,167 @@
     });
     const nonMediaFiles = files.filter(f => !mediaFiles.includes(f));
 
-    // Media Gallery (Photos + Videos)
+    // Media Gallery (Photos + Videos) — synchronous DOM append + direct streaming + bounded decryption
     const dlToken = drop.downloadToken || null;
+    const isLockedEncrypted = Boolean(drop.isEncrypted && !e2eeKey);
+
+    // Unified Top-Level Bulk Download Bar (ALL dropped files: images, videos, docs, folders, mixed)
+    const bulkBar = document.getElementById('vault-bulk-download-bar');
+    const bulkTitle = document.getElementById('vault-bulk-title');
+    const bulkMeta = document.getElementById('vault-bulk-meta');
+    const btnDownloadAllSeparate = document.getElementById('btn-download-all-separate');
+    const bulkProgress = document.getElementById('vault-bulk-progress');
+    const bulkProgressBar = document.getElementById('vault-bulk-progress-bar');
+    const bulkProgressText = document.getElementById('vault-bulk-progress-text');
+
+    if (bulkBar) {
+      if (files.length >= 2) {
+        bulkBar.classList.remove('hidden');
+        const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+        if (bulkTitle) bulkTitle.textContent = `${files.length} files ready`;
+        if (bulkMeta) {
+          bulkMeta.textContent = isLockedEncrypted
+            ? `${formatBytes(totalBytes)} · Unlock key required`
+            : `${formatBytes(totalBytes)} total`;
+        }
+        if (bulkProgress) bulkProgress.classList.add('hidden');
+        if (bulkProgressBar) bulkProgressBar.style.width = '0%';
+
+        const setBulkBusy = (busy) => {
+          if (btnDownloadAllZip) btnDownloadAllZip.disabled = busy || isLockedEncrypted;
+          if (btnDownloadAllSeparate) btnDownloadAllSeparate.disabled = busy || isLockedEncrypted;
+        };
+        setBulkBusy(false);
+
+        if (!isLockedEncrypted) {
+          // Softly prefetch JSZip during idle so clicking Download All (.zip) is instantaneous
+          const prefetchZip = () => { ensureJsZipLib().catch(() => {}); };
+          if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(prefetchZip, { timeout: 1500 });
+          } else {
+            setTimeout(prefetchZip, 800);
+          }
+        }
+
+        if (btnDownloadAllZip) {
+          btnDownloadAllZip.onclick = async () => {
+            if (isLockedEncrypted) return;
+            setBulkBusy(true);
+            if (bulkProgress) bulkProgress.classList.remove('hidden');
+            if (bulkProgressBar) bulkProgressBar.style.width = '4%';
+            if (bulkProgressText) bulkProgressText.textContent = 'Preparing ZIP...';
+            try {
+              await ensureJsZipLib();
+              const zip = new window.JSZip();
+              const usedPaths = new Set();
+              let doneCount = 0;
+
+              await runWithConcurrency(files, 4, async (file) => {
+                const blob = await resolveFileBlobCached(file, drop.code, e2eeKey, dlToken);
+                const zipPath = uniqueZipPath(usedPaths, file.path || file.name);
+                zip.file(zipPath, blob);
+                doneCount++;
+                const pct = Math.round((doneCount / files.length) * 75);
+                if (bulkProgressBar) bulkProgressBar.style.width = `${pct}%`;
+                if (bulkProgressText) bulkProgressText.textContent = `Downloading ${doneCount}/${files.length}...`;
+              });
+
+              if (bulkProgressText) bulkProgressText.textContent = 'Packing archive...';
+              const zipBlob = await zip.generateAsync(
+                { type: 'blob', compression: 'STORE' },
+                (meta) => {
+                  const pct = 75 + Math.round((meta.percent || 0) * 0.25);
+                  if (bulkProgressBar) bulkProgressBar.style.width = `${pct}%`;
+                }
+              );
+              await downloadBlob(zipBlob, `drop-${drop.code}-files.zip`);
+              showToast(`Downloaded ${files.length} files as ZIP!`);
+            } catch (err) {
+              console.error('ZIP bundle error:', err);
+              showToast('Failed to bundle ZIP', 'error');
+            } finally {
+              if (bulkProgress) bulkProgress.classList.add('hidden');
+              if (bulkProgressBar) bulkProgressBar.style.width = '0%';
+              setBulkBusy(false);
+            }
+          };
+        }
+
+        if (btnDownloadAllSeparate) {
+          btnDownloadAllSeparate.onclick = async () => {
+            if (isLockedEncrypted) return;
+            setBulkBusy(true);
+            if (bulkProgress) bulkProgress.classList.remove('hidden');
+            if (bulkProgressBar) bulkProgressBar.style.width = '0%';
+            let succeeded = 0;
+            let failed = 0;
+            try {
+              for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                const pct = Math.round((i / files.length) * 100);
+                if (bulkProgressBar) bulkProgressBar.style.width = `${pct}%`;
+                if (bulkProgressText) bulkProgressText.textContent = `Saving ${i + 1}/${files.length}: ${file.name}`;
+
+                try {
+                  const isRemoteRaw = !drop.isEncrypted && file.compressed !== 'gzip' &&
+                    file.inlineDataBase64 === undefined && file.dataBase64 === undefined &&
+                    !(file instanceof File || file instanceof Blob) &&
+                    !(file.fileHandle instanceof File || file.fileHandle instanceof Blob);
+                  const cacheKey = getVaultBlobCacheKey(file, drop.code, e2eeKey);
+
+                  if (isRemoteRaw && !vaultBlobCache.has(cacheKey) && (file.size || 0) > 15 * 1024 * 1024) {
+                    const dlUrl = getApiUrl(`/api/file/${drop.code}/${file.id}?download=true${dlToken ? `&dt=${encodeURIComponent(dlToken)}` : ''}`);
+                    await triggerDirectDownload(dlUrl, file.name);
+                  } else {
+                    const blob = await resolveFileBlobCached(file, drop.code, e2eeKey, dlToken);
+                    await downloadBlob(blob, file.name);
+                  }
+                  succeeded++;
+                } catch (fileErr) {
+                  console.error('Individual save error:', file.name, fileErr);
+                  failed++;
+                }
+
+                if (!IS_NATIVE && i < files.length - 1) {
+                  await new Promise((r) => setTimeout(r, 250));
+                }
+              }
+
+              if (bulkProgressBar) bulkProgressBar.style.width = '100%';
+              if (failed === 0) {
+                showToast(`Saved all ${succeeded} files!`);
+              } else {
+                showToast(`Saved ${succeeded} files (${failed} failed)`, 'warning');
+              }
+            } finally {
+              if (bulkProgress) bulkProgress.classList.add('hidden');
+              if (bulkProgressBar) bulkProgressBar.style.width = '0%';
+              setBulkBusy(false);
+            }
+          };
+        }
+      } else {
+        bulkBar.classList.add('hidden');
+      }
+    }
 
     if (mediaFiles.length > 0) {
       receivedImagesContainer.classList.remove('hidden');
       imagesCount.textContent = mediaFiles.length;
       receivedImagesGrid.innerHTML = '';
 
-      mediaFiles.forEach(async (media) => {
+      const fragment = document.createDocumentFragment();
+      const asyncDecryptQueue = [];
+
+      mediaFiles.forEach((media) => {
         const name = (media.name || '').toLowerCase();
         const type = (media.type || '').toLowerCase();
         const isVideo = type.startsWith('video/') || ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].some(ext => name.endsWith('.' + ext));
         const fileUrl = getApiUrl(`/api/file/${drop.code}/${media.id}${dlToken ? `?dt=${encodeURIComponent(dlToken)}` : ''}`);
+        const hasLocalOrInline = media instanceof File || media instanceof Blob ||
+          media.fileHandle instanceof File || media.fileHandle instanceof Blob ||
+          media.inlineDataBase64 !== undefined || media.dataBase64 !== undefined;
+        const canStreamDirect = !drop.isEncrypted && media.compressed !== 'gzip' && !hasLocalOrInline && Boolean(drop.code && media.id);
 
         const item = document.createElement('div');
         item.className = isVideo ? 'gallery-item video-gallery-item' : 'gallery-item';
@@ -3461,13 +3804,12 @@
         const wrap = document.createElement('div');
         wrap.className = 'gallery-img-wrap';
 
-        if (isVideo) {
-          const videoEl = document.createElement('video');
-          videoEl.className = 'gallery-video-thumb';
-          videoEl.muted = true;
-          videoEl.playsInline = true;
-          videoEl.preload = 'metadata';
-
+        if (isLockedEncrypted) {
+          const lockedEl = document.createElement('div');
+          lockedEl.className = 'gallery-locked-placeholder';
+          lockedEl.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg><span>Locked</span>`;
+          wrap.appendChild(lockedEl);
+        } else if (isVideo) {
           const playOverlay = document.createElement('div');
           playOverlay.className = 'video-play-overlay';
           playOverlay.innerHTML = `
@@ -3478,27 +3820,56 @@
 
           const badgeOverlay = document.createElement('div');
           badgeOverlay.className = 'video-badge-overlay';
-          const extMatch = media.name.match(/\.([a-zA-Z0-9]+)$/);
+          const extMatch = (media.name || '').match(/\.([a-zA-Z0-9]+)$/);
           const ext = extMatch ? extMatch[1].toUpperCase() : 'VIDEO';
           badgeOverlay.innerHTML = `<span style="display:inline-flex;align-items:center;">${renderFileSvg('video', false, 12)}</span><span>${ext}</span>`;
 
-          wrap.appendChild(videoEl);
+          const isLargeEncryptedVideo = !canStreamDirect && !hasLocalOrInline && (media.size || 0) > 12 * 1024 * 1024;
+          if (isLargeEncryptedVideo) {
+            const poster = document.createElement('div');
+            poster.className = 'gallery-video-poster';
+            poster.innerHTML = `<span>${formatBytes(media.size || 0)}</span>`;
+            wrap.appendChild(poster);
+          } else {
+            const videoEl = document.createElement('video');
+            videoEl.className = 'gallery-video-thumb';
+            videoEl.muted = true;
+            videoEl.playsInline = true;
+            videoEl.preload = 'metadata';
+            wrap.classList.add('is-loading');
+
+            const clearLoading = () => wrap.classList.remove('is-loading');
+            videoEl.onloadedmetadata = clearLoading;
+            videoEl.onloadeddata = clearLoading;
+            videoEl.onerror = clearLoading;
+
+            wrap.appendChild(videoEl);
+
+            if (canStreamDirect) {
+              videoEl.src = fileUrl;
+            } else {
+              asyncDecryptQueue.push({ media, el: videoEl, wrap, isVideo: true, fileUrl });
+            }
+          }
+
           wrap.appendChild(playOverlay);
           wrap.appendChild(badgeOverlay);
-
-          try {
-            const blob = await resolveFileBlob(media, drop.code, e2eeKey, dlToken);
-            const blobUrl = URL.createObjectURL(blob);
-            activeVaultObjectUrls.push(blobUrl);
-            videoEl.src = blobUrl;
-          } catch (e) {
-            videoEl.src = fileUrl;
-          }
         } else {
           const imgEl = document.createElement('img');
           imgEl.className = 'gallery-img';
           imgEl.alt = media.name;
           imgEl.loading = 'lazy';
+          imgEl.decoding = 'async';
+          wrap.classList.add('is-loading');
+
+          imgEl.onload = () => {
+            wrap.classList.remove('is-loading');
+            imgEl.classList.add('loaded');
+          };
+          imgEl.onerror = () => {
+            wrap.classList.remove('is-loading');
+            imgEl.classList.add('loaded');
+          };
 
           const hoverBadge = document.createElement('div');
           hoverBadge.className = 'gallery-hover-badge';
@@ -3507,13 +3878,10 @@
           wrap.appendChild(imgEl);
           wrap.appendChild(hoverBadge);
 
-          try {
-            const blob = await resolveFileBlob(media, drop.code, e2eeKey, dlToken);
-            const blobUrl = URL.createObjectURL(blob);
-            activeVaultObjectUrls.push(blobUrl);
-            imgEl.src = blobUrl;
-          } catch (e) {
+          if (canStreamDirect) {
             imgEl.src = fileUrl;
+          } else {
+            asyncDecryptQueue.push({ media, el: imgEl, wrap, isVideo: false, fileUrl });
           }
         }
 
@@ -3526,7 +3894,7 @@
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
               <span>${isVideo ? 'Play' : 'Inspect'}</span>
             </button>
-            <button type="button" class="btn-gallery-action btn-save-action" title="Save file">
+            <button type="button" class="btn-gallery-action btn-save-action" title="Save file"${isLockedEncrypted ? ' disabled' : ''}>
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
               <span>Save</span>
             </button>
@@ -3535,16 +3903,21 @@
 
         item.onclick = (e) => {
           if (!e.target.closest('.btn-save-action')) {
+            if (isLockedEncrypted) {
+              showToast('Paste the decryption key first');
+              return;
+            }
             openFileInspector(media, drop.code, e2eeKey, dlToken);
           }
         };
 
         footer.querySelector('.btn-save-action').onclick = async (e) => {
           e.stopPropagation();
+          if (isLockedEncrypted) return;
           const btn = e.currentTarget;
           btn.disabled = true;
           try {
-            const blob = await resolveFileBlob(media, drop.code, e2eeKey, dlToken);
+            const blob = await resolveFileBlobCached(media, drop.code, e2eeKey, dlToken);
             await downloadBlob(blob, media.name);
           } catch (err) {
             showToast('Download failed');
@@ -3555,8 +3928,34 @@
 
         item.appendChild(wrap);
         item.appendChild(footer);
-        receivedImagesGrid.appendChild(item);
+        fragment.appendChild(item);
       });
+
+      // Append ALL cards synchronously so layout renders immediately with zero blank-grid lag
+      receivedImagesGrid.appendChild(fragment);
+
+      // Hydrate encrypted / compressed / inlined media with bounded concurrency (4)
+      if (asyncDecryptQueue.length > 0) {
+        runWithConcurrency(asyncDecryptQueue, 4, async ({ media, el, wrap, isVideo, fileUrl }) => {
+          if (gen !== vaultRenderGeneration) return;
+          try {
+            const blob = await resolveFileBlobCached(media, drop.code, e2eeKey, dlToken);
+            if (gen !== vaultRenderGeneration) return;
+            const blobUrl = URL.createObjectURL(blob);
+            activeVaultObjectUrls.push(blobUrl);
+            el.src = blobUrl;
+            if (!isVideo) el.classList.add('loaded');
+            wrap.classList.remove('is-loading');
+          } catch (e) {
+            if (gen !== vaultRenderGeneration) return;
+            wrap.classList.remove('is-loading');
+            if (!isVideo) el.classList.add('loaded');
+            if (!drop.isEncrypted && fileUrl) {
+              el.src = fileUrl;
+            }
+          }
+        });
+      }
     } else {
       receivedImagesContainer.classList.add('hidden');
     }
@@ -3567,11 +3966,11 @@
       filesCount.textContent = nonMediaFiles.length;
       receivedFilesList.innerHTML = '';
 
+      const filesFragment = document.createDocumentFragment();
       nonMediaFiles.forEach(file => {
         const row = document.createElement('div');
         row.className = 'file-row';
         const isDir = Boolean(file.path && file.path.includes('/'));
-        const fileUrl = getApiUrl(`/api/file/${drop.code}/${file.id}?download=true${dlToken ? `&dt=${encodeURIComponent(dlToken)}` : ''}`);
 
         const fname = (file.name || '').toLowerCase();
         const fileSvg = renderFileSvg(fname, isDir, 16);
@@ -3589,24 +3988,33 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
               <span>Inspect</span>
             </button>
-            <button type="button" class="btn-secondary sm btn-download-file">Download</button>
+            <button type="button" class="btn-secondary sm btn-download-file"${isLockedEncrypted ? ' disabled' : ''}>Download</button>
           </div>
         `;
 
         row.querySelector('.file-row-left').onclick = () => {
+          if (isLockedEncrypted) {
+            showToast('Paste the decryption key first');
+            return;
+          }
           openFileInspector(file, drop.code, e2eeKey, dlToken);
         };
 
         row.querySelector('.btn-inspect-file').onclick = () => {
+          if (isLockedEncrypted) {
+            showToast('Paste the decryption key first');
+            return;
+          }
           openFileInspector(file, drop.code, e2eeKey, dlToken);
         };
 
         row.querySelector('.btn-download-file').onclick = async (e) => {
+          if (isLockedEncrypted) return;
           const btn = e.currentTarget;
           btn.disabled = true;
           btn.textContent = 'Saving...';
           try {
-            const blob = await resolveFileBlob(file, drop.code, e2eeKey, dlToken);
+            const blob = await resolveFileBlobCached(file, drop.code, e2eeKey, dlToken);
             await downloadBlob(blob, file.name);
           } catch (err) {
             showToast('Download failed');
@@ -3616,32 +4024,9 @@
           }
         };
 
-        receivedFilesList.appendChild(row);
+        filesFragment.appendChild(row);
       });
-
-      // "Download All as ZIP" via JSZip (preserving directory paths)
-      if (btnDownloadAllZip && typeof window.JSZip === 'function') {
-        btnDownloadAllZip.onclick = async () => {
-          btnDownloadAllZip.disabled = true;
-          btnDownloadAllZip.textContent = 'Zipping...';
-          try {
-            const zip = new window.JSZip();
-            for (const file of files) {
-              const blob = await resolveFileBlob(file, drop.code, e2eeKey, dlToken);
-              const zipPath = file.path || file.name;
-              zip.file(zipPath, blob);
-            }
-            const zipBlob = await zip.generateAsync({ type: 'blob' });
-            await downloadBlob(zipBlob, `drop-${drop.code}-files.zip`);
-            showToast('ZIP archive downloaded!');
-          } catch (err) {
-            showToast('Failed to bundle ZIP');
-          } finally {
-            btnDownloadAllZip.disabled = false;
-            btnDownloadAllZip.textContent = 'Download All (.zip)';
-          }
-        };
-      }
+      receivedFilesList.appendChild(filesFragment);
     } else {
       receivedFilesContainer.classList.add('hidden');
     }
@@ -4208,7 +4593,15 @@
     }
 
     if (path.length === 4 && /^[A-Z0-9]{4}$/.test(path)) {
-      switchTab('receive');
+      activeTab = 'receive';
+      if (tabReceive) {
+        tabReceive.classList.add('active');
+        tabReceive.setAttribute('aria-selected', 'true');
+      }
+      if (tabSend) {
+        tabSend.classList.remove('active');
+        tabSend.setAttribute('aria-selected', 'false');
+      }
       path.split('').forEach((c, i) => { if (pinCells[i]) pinCells[i].value = c; });
       fetchDropByPin(path);
     }
@@ -4824,7 +5217,33 @@
     inspectorModal.setAttribute('aria-hidden', 'false');
 
     try {
-      const blob = await resolveFileBlob(file, dropCode, e2eeKey, downloadToken);
+      const hasLocalOrInline = file instanceof File || file instanceof Blob ||
+        file.fileHandle instanceof File || file.fileHandle instanceof Blob ||
+        file.inlineDataBase64 !== undefined || file.dataBase64 !== undefined;
+      const canStreamMedia = (isVideo || isAudio) && !e2eeKey && !file.isEncrypted &&
+        file.compressed !== 'gzip' && !hasLocalOrInline && Boolean(dropCode && file.id);
+
+      if (canStreamMedia) {
+        const mediaUrl = getApiUrl(`/api/file/${dropCode}/${file.id}${downloadToken ? `?dt=${encodeURIComponent(downloadToken)}` : ''}`);
+        if (isAudio) {
+          inspectorModalBody.innerHTML = `
+            <div class="inspector-media-box">
+              <span class="inspector-audio-glyph">${renderFileSvg('audio', false, 48)}</span>
+              <span class="inspector-audio-title">${escapeHtml(fileName)}</span>
+              <audio controls autoplay class="inspector-audio-player" src="${mediaUrl}"></audio>
+            </div>
+          `;
+        } else {
+          inspectorModalBody.innerHTML = `
+            <div class="inspector-media-box">
+              <video controls autoplay playsinline class="inspector-video-player" src="${mediaUrl}"></video>
+            </div>
+          `;
+        }
+        return;
+      }
+
+      const blob = await resolveFileBlobCached(file, dropCode, e2eeKey, downloadToken);
       if (!blob) throw new Error('File data could not be loaded');
       activeInspectorBlob = blob;
 
