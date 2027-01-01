@@ -4049,7 +4049,7 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
 }
 
 @keyframes shareHeroIn {
-  from { opacity: 0; transform: translateY(8px) scale(0.965); }
+  from { opacity: 0.2; transform: translateY(10px) scale(0.95); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
@@ -4209,6 +4209,238 @@ html:not([data-loading-drop]) body.app-booting .app-footer {
 @keyframes modalSpringIn {
   from { opacity: 0; transform: translateY(12px) scale(0.965); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ==========================================================================
+   LIQUID WATER-DROP CHOREOGRAPHY (Coalesce -> Send & Drop-In -> Splash Release)
+   ========================================================================== */
+.drop-stage-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 950;
+  overflow: hidden;
+}
+
+.app-card.liquid-absorbing > :not(.card-loading-bar) {
+  transition: opacity 240ms ease, transform 280ms cubic-bezier(0.4, 0, 0.2, 1), filter 240ms ease;
+  opacity: 0.42;
+  transform: scale(0.978);
+  filter: blur(1.5px);
+}
+
+/* Central & Flying Glossy Water Droplet */
+.liquid-droplet {
+  position: fixed;
+  left: var(--drop-x, 50vw);
+  top: var(--drop-y, 50vh);
+  width: var(--drop-size, 82px);
+  height: var(--drop-size, 82px);
+  margin-left: calc(var(--drop-size, 82px) * -0.5);
+  margin-top: calc(var(--drop-size, 82px) * -0.5);
+  transform-origin: center 62%;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 12px 24px rgba(0, 102, 238, 0.28));
+}
+
+.liquid-droplet svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.liquid-droplet.forming {
+  animation: dropletForm 320ms cubic-bezier(0.22, 1.32, 0.36, 1) forwards;
+}
+
+.liquid-droplet.absorbing {
+  animation: dropletWobble 260ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+}
+
+.liquid-droplet.launching {
+  animation: dropletLaunch 460ms cubic-bezier(0.55, 0.04, 0.72, 0.25) forwards;
+}
+
+.liquid-droplet.descending {
+  animation: dropletDescend 360ms cubic-bezier(0.38, 0, 0.82, 0.56) forwards;
+}
+
+.liquid-droplet.descending::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 72%;
+  width: 6px;
+  height: 46px;
+  margin-left: -3px;
+  border-radius: 999px;
+  background: linear-gradient(to top, rgba(0, 102, 238, 0.42), rgba(96, 165, 250, 0));
+  pointer-events: none;
+}
+
+.liquid-droplet.bursting {
+  animation: dropletBurst 230ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dropletForm {
+  0% { opacity: 0; transform: scale(0.15) translateY(14px); }
+  62% { opacity: 1; transform: scale(1.08, 0.94) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1, 1) translateY(0); }
+}
+
+@keyframes dropletWobble {
+  0% { transform: scale(var(--drop-swell, 1), var(--drop-swell, 1)); }
+  38% { transform: scale(calc(var(--drop-swell, 1) * 1.15), calc(var(--drop-swell, 1) * 0.87)); }
+  72% { transform: scale(calc(var(--drop-swell, 1) * 0.95), calc(var(--drop-swell, 1) * 1.07)); }
+  100% { transform: scale(var(--drop-swell, 1), var(--drop-swell, 1)); }
+}
+
+@keyframes dropletLaunch {
+  0% { opacity: 1; transform: translateY(0) scale(var(--drop-swell, 1.08), var(--drop-swell, 1.08)); }
+  26% { opacity: 1; transform: translateY(12px) scale(1.26, 0.76); }
+  52% { opacity: 1; transform: translateY(-10vh) scale(0.76, 1.34); }
+  100% { opacity: 0; transform: translateY(-64vh) scale(0.62, 1.48); }
+}
+
+@keyframes dropletDescend {
+  0% { opacity: 0.85; transform: translateY(-48vh) scale(0.74, 1.38); }
+  22% { opacity: 1; transform: translateY(-34vh) scale(0.78, 1.32); }
+  88% { opacity: 1; transform: translateY(-4px) scale(0.84, 1.24); }
+  100% { opacity: 1; transform: translateY(4px) scale(1.38, 0.64); }
+}
+
+@keyframes dropletBurst {
+  0% { opacity: 1; transform: scale(1.32, 0.68); }
+  45% { opacity: 0.72; transform: scale(1.52, 1.12); }
+  100% { opacity: 0; transform: scale(1.88, 1.62); }
+}
+
+/* Boot Droplet Falling into Brand Mark */
+.boot-droplet-wrap {
+  position: fixed;
+  left: var(--drop-x, 50vw);
+  top: var(--drop-y, 20vh);
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  margin-top: -15px;
+  will-change: transform, opacity;
+  animation: bootDropFall 430ms cubic-bezier(0.36, 0, 0.66, 1) forwards;
+}
+
+.boot-droplet-wrap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes bootDropFall {
+  0% { opacity: 0; transform: translateY(-56px) scale(0.72, 1.26); }
+  35% { opacity: 1; transform: translateY(-28px) scale(0.86, 1.16); }
+  80% { opacity: 1; transform: translateY(2px) scale(1.18, 0.82); }
+  100% { opacity: 0; transform: translateY(0) scale(0.92, 0.92); }
+}
+
+/* Floating Payload Tokens Merging into Water Droplet */
+.liquid-token {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  box-shadow: 0 10px 24px -8px rgba(0, 102, 238, 0.28), 0 2px 6px rgba(15, 23, 42, 0.08);
+  color: var(--text-strong);
+  font-size: 0.72rem;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: tokenCoalesce var(--tok-dur, 400ms) cubic-bezier(0.45, 0.04, 0.62, 0.95) var(--tok-delay, 0ms) forwards;
+}
+
+.liquid-token-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.liquid-token.is-media {
+  padding: 3px;
+}
+
+.liquid-token.is-text {
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  border-color: var(--accent-border);
+  max-width: 180px;
+}
+
+.liquid-token-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes tokenCoalesce {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  22% { opacity: 1; transform: translate(calc(var(--dx) * 0.14), calc(var(--dy) * 0.14 - 14px)) rotate(calc(var(--rot) * 0.35)) scale(1.03); }
+  78% { opacity: 0.92; transform: translate(calc(var(--dx) * 0.88), calc(var(--dy) * 0.88)) rotate(var(--rot)) scale(0.32); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(calc(var(--rot) * 1.25)) scale(0.12); }
+}
+
+/* Concentric Water Ripples */
+.liquid-ripple {
+  position: fixed;
+  left: var(--rip-x, 50vw);
+  top: var(--rip-y, 50vh);
+  width: var(--rip-size, 78px);
+  height: var(--rip-size, 78px);
+  margin-left: calc(var(--rip-size, 78px) * -0.5);
+  margin-top: calc(var(--rip-size, 78px) * -0.5);
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: waterRipple var(--rip-dur, 580ms) cubic-bezier(0.16, 1, 0.3, 1) var(--rip-delay, 0ms) forwards;
+}
+
+@keyframes waterRipple {
+  0% { opacity: 0.42; transform: scale(0.24); }
+  100% { opacity: 0; transform: scale(var(--rip-scale, 3.1)); }
+}
+
+/* Radial Splash Water Beads */
+.liquid-bead {
+  position: fixed;
+  left: var(--bead-x, 50vw);
+  top: var(--bead-y, 50vh);
+  width: var(--bead-size, 9px);
+  height: var(--bead-size, 9px);
+  margin-left: calc(var(--bead-size, 9px) * -0.5);
+  margin-top: calc(var(--bead-size, 9px) * -0.5);
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, #93C5FD 0%, var(--accent) 55%, #004BB5 100%);
+  will-change: transform, opacity;
+  animation: waterBeadArc var(--bead-dur, 420ms) cubic-bezier(0.16, 1, 0.3, 1) var(--bead-delay, 0ms) forwards;
+}
+
+@keyframes waterBeadArc {
+  0% { opacity: 0.95; transform: translate(0, 0) scale(0.5); }
+  35% { opacity: 1; transform: translate(calc(var(--bx) * 0.62), calc(var(--by) * 0.62 - 10px)) scale(1.05); }
+  100% { opacity: 0; transform: translate(var(--bx), calc(var(--by) + 18px)) scale(0.25); }
+}
+
+/* FLIP Release Transition on Real Vault Items */
+.liquid-release-item {
+  transition: transform 420ms cubic-bezier(0.22, 1.14, 0.36, 1), opacity 280ms ease-out !important;
+  will-change: transform, opacity;
 }
 
 /* Reduced motion */

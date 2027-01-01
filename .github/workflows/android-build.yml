@@ -155,7 +155,7 @@ jobs:
             "sizeBytes": ${APK_SIZE},
             "minSupportedVersionCode": 10000,
             "mandatory": false,
-            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Simplified premium UI/UX with staggered first-load entrance, gliding Send/Receive switcher, tactile Create Drop & Load Drop animations, draw-on Vault checkmark, and full reduced-motion support.",
+            "releaseNotes": "ATMR Drop v${VERSION_NAME}: Creative liquid water-drop animations — text and files merge into a glossy water droplet that launches upward on Send, streaks down and splashes open to release Vault items on Receive, plus boot droplet splash.",
             "publishedAt": "${PUB_AT}"
           }
           EOF
@@ -180,7 +180,7 @@ jobs:
             echo "WARNING: ATMR_APK_DEPLOY_KEY secret not set; skipping Cloudflare upload."
             exit 0
           fi
-          NOTES=$(node -e 'console.log(encodeURIComponent("• Premium Motion Choreography: Staggered first-load entrance, gliding Send/Receive pill, tactile PIN pop & error shake, animated Create Drop ripple & 4-char slot-reveal, and draw-on Vault checkmark\n• Simplified Tactile Surface: Top-edge loading hairline, button sheen spinners, animated droplet loader, refined daylight/graphite depth, and full reduced-motion support"))')
+          NOTES=$(node -e 'console.log(encodeURIComponent("• Liquid Drop Send Animation: Your typed text and files lift off and merge into a single glossy water droplet that squashes, wobbles, and launches upward\n• Liquid Splash Release on Receive: Incoming drops streak down as a water droplet that splashes open, releasing your notes, photos, and files smoothly into place\n• Boot Droplet Splash: Opening the app animates a water droplet falling into the brand mark with ripples"))')
           HTTP_CODE=$(curl -sS -o /tmp/upload_resp.json -w "%{http_code}" --max-time 60 --connect-timeout 10 \
             -X POST "https://drop.atmr.workers.dev/api/apk/upload?version=${VERSION_NAME}&notes=${NOTES}" \
             -H "X-Deploy-Key: ${DEPLOY_KEY}" \
@@ -198,8 +198,9 @@ jobs:
           name: ATMR Drop Android v${{ steps.ver.outputs.version }}
           make_latest: 'true'
           body: |
-            • **Premium Motion Choreography:** Staggered first-load entrance, gliding segmented Send/Receive switcher, tactile PIN box pops & error shake, animated Create Drop ripple + 4-digit slot-reveal, and draw-on Vault checkmark with staggered media/file entrances.
-            • **Refined Minimalist Surface:** Subtle daylight/graphite depth, top-edge progress hairline during drop creation and loading, shimmering button spinners, animated droplet loader badge, and full `prefers-reduced-motion` support.
+            • **Liquid Drop Send Animation:** Creating a drop lifts your real text snippet and staged file thumbnails/chips off the form and merges them into a single glossy cobalt water droplet that wobbles, squashes, and launches upward with ripples.
+            • **Liquid Splash Release on Receive:** Retrieving a drop sends a water droplet streaking down through the screen that bursts open with radial water beads and concentric ripples, releasing your real Vault notes, media cards, and file rows smoothly into place via FLIP animation.
+            • **Boot Droplet Splash:** First load animates a falling droplet into the brand mark with soft ripples as the interface blooms in (respects `prefers-reduced-motion`).
           files: |
             atmr-drop.apk
             atmr-drop-${{ steps.ver.outputs.version }}.apk

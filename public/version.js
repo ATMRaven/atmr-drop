@@ -1,11 +1,22 @@
 // Auto-injected build version & release history
-window.APP_VERSION = '2.4.0';
+window.APP_VERSION = '2.5.0';
 
 window.APP_CHANGELOG = [
   {
-    version: '2.4.0',
+    version: '2.5.0',
     date: 'Jan 1, 2027',
     isLatest: true,
+    badge: 'Liquid Motion',
+    highlights: [
+      'Liquid Drop Send Animation: When you create a drop, your typed note and attached files physically lift off and merge into a glossy cobalt water droplet that squashes, wobbles, and launches upward with ripples',
+      'Liquid Splash Release on Receive: Incoming drops streak down as a water droplet that splashes open with concentric ripples and droplets, bursting your real notes, media cards, and files smoothly into place via FLIP animation',
+      'Boot Droplet Splash: Opening Drop animates a falling water droplet into the brand mark with a delicate ripple as the workspace blooms in'
+    ]
+  },
+  {
+    version: '2.4.0',
+    date: 'Jan 1, 2027',
+    isLatest: false,
     badge: 'Motion & UX',
     highlights: [
       'Premium Motion Choreography: Staggered first-load entrance, gliding segmented Send/Receive switcher, tactile PIN pop & validation shake, animated drop-creation ripple & 4-digit slot-reveal, and draw-on Vault checkmark with staggered card entrances',
